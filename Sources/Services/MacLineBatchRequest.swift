@@ -209,8 +209,9 @@ struct MacLineBatchRequest {
         // Each line is one take, so a line past the single-take limit (the
         // composer would route it to long-form) is refused before anything
         // runs instead of exhausting its token budget and stopping the batch
-        // partway (P01-04).
-        if let overLongIndex = lines.firstIndex(where: GenerationTextLimitPolicy.exceedsSingleTake) {
+        // partway (P01-04). A line with a pause marker is allowed: the runner
+        // runs it as a project of takes around its pauses (GitHub #117).
+        if let overLongIndex = lines.firstIndex(where: SingleTakeScriptBudget.exceedsSingleTake) {
             return MacInterfaceText.batchLineTooLongForOneTake(lineNumber: overLongIndex + 1)
         }
         return nil

@@ -68,7 +68,7 @@ final class GenerationTextLimitPolicyTests: XCTestCase {
         for (text, expected) in cases {
             let label = "\(text.prefix(12))… (\(text.count))"
             XCTAssertEqual(GenerationTextLimitPolicy.state(for: text, mode: .custom).routesToLongForm, expected, label)
-            XCTAssertEqual(GenerationTextLimitPolicy.exceedsSingleTake(text), expected, label)
+            XCTAssertEqual(GenerationTextLimitPolicy.requiresLongForm(text), expected, label)
             XCTAssertEqual(
                 LongTextGenerationRouter.batchMode(for: text, lineByLine: false),
                 expected ? .longForm : nil,
@@ -100,6 +100,30 @@ final class GenerationTextLimitPolicyTests: XCTestCase {
         XCTAssertTrue(longChinese.routesToLongForm)
         XCTAssertEqual(longChinese.displayLimit, GenerationTextLimitPolicy.longFormScriptLimit)
         XCTAssertFalse(longChinese.isOverLimit)
+    }
+
+    /// GitHub #117: a pause marker routes a script of any length to a long-form
+    /// project on both apps, and only the exact marker shape does.
+    func testPauseMarkersRouteShortScriptsToLongFormOnBothApps() {
+        for text in ["Hi <1s> there.", "Hi <250MS> there.", "<2s>Go.", "Go.<30s>"] {
+            let state = GenerationTextLimitPolicy.state(for: text, mode: .custom)
+            XCTAssertTrue(state.hasPauseMarker, text)
+            XCTAssertTrue(state.routesToLongForm, text)
+            XCTAssertTrue(state.hasSpeakableText, text)
+            XCTAssertTrue(GenerationTextLimitPolicy.requiresLongForm(text), text)
+            XCTAssertEqual(LongTextGenerationRouter.batchMode(for: text, lineByLine: false), .longForm, text)
+            XCTAssertEqual(LongTextGenerationRouter.batchMode(for: text, lineByLine: true), .lineSeparated, text)
+        }
+        for text in ["Hi <1 s> there.", "Hi <1.5s> there.", "a < b and b > c", "<two seconds>", "Hi there."] {
+            let state = GenerationTextLimitPolicy.state(for: text, mode: .custom)
+            XCTAssertFalse(state.hasPauseMarker, text)
+            XCTAssertFalse(state.routesToLongForm, text)
+            XCTAssertNil(LongTextGenerationRouter.batchMode(for: text, lineByLine: false), text)
+        }
+        // Markers are not spoken, so the counter does not count them, and a
+        // marker-only script has nothing to speak.
+        XCTAssertEqual(GenerationTextLimitPolicy.state(for: "Hi<10s>", mode: .custom).count, 2)
+        XCTAssertFalse(GenerationTextLimitPolicy.state(for: "<1s>", mode: .custom).hasSpeakableText)
     }
 
     /// U29: a script with no letter or digit keeps Generate disabled like an

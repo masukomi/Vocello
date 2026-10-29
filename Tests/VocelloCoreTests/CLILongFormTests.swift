@@ -50,6 +50,10 @@ final class CLILongFormTests: XCTestCase {
         XCTAssertEqual(code { try GenerateCommand.routesToLongForm(Self.story, route: .never) }, .textTooLong)
         XCTAssertEqual(code { try GenerateCommand.routesToLongForm("  ", route: .always) }, .invalidInput)
         XCTAssertEqual(code { try GenerateCommand.routesToLongForm("…!", route: .auto) }, .invalidInput)
+        // GitHub #117: a pause marker routes a short script to a project; `never` refuses it.
+        XCTAssertTrue(try GenerateCommand.routesToLongForm("Hello <1s> there.", route: .auto))
+        XCTAssertEqual(code { try GenerateCommand.routesToLongForm("Hello <1s> there.", route: .never) }, .invalidInput)
+        XCTAssertEqual(code { try GenerateCommand.routesToLongForm("<1s> <2s>", route: .auto) }, .invalidInput)
         do {
             _ = try GenerateCommand.routesToLongForm(Self.story, route: .never)
         } catch let error as CLIError {

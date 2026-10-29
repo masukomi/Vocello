@@ -7,6 +7,111 @@ public enum SpokenTextPlanningError: Error, Equatable, Sendable {
     case invalidSourceRange
     case sourceDigestMismatch
     case invalidLanguageIdentifier
+    /// A pause marker outside `SpokenTextPauseMarker`'s range, or adjacent
+    /// markers whose pauses add up past it (GitHub #117).
+    case pauseOutOfRange(milliseconds: Int)
+}
+
+extension SpokenTextPlanningError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .pauseOutOfRange(let milliseconds):
+            return "a pause marker asks for \(milliseconds) ms; a pause is "
+                + "\(SpokenTextPauseMarker.minimumMilliseconds) ms to "
+                + "\(SpokenTextPauseMarker.maximumMilliseconds / 1_000) s, as <250ms> or <2s>"
+        case .emptyOriginalText, .invalidAlgorithmVersion, .invalidSourceRange,
+             .sourceDigestMismatch, .invalidLanguageIdentifier:
+            return nil
+        }
+    }
+}
+
+/// A pause the script asks for in its own text (GitHub #117): `<2s>`, `<250ms>`
+/// — an integer, then `s` or `ms`, inside angle brackets with no spaces, in
+/// either case. The planner removes the marker from the spoken text, the
+/// long-form planner ends a segment at it, and the assembler writes exactly
+/// that much silence there instead of the boundary's default pause. Any text
+/// that is not exactly this shape (`<2 s>`, `<1.5s>`, `<two seconds>`) stays
+/// ordinary text; a marker outside the range is refused, as is a run of
+/// adjacent markers that adds up past it. A marker with nothing speakable
+/// before it since the previous pause joins that pause (or is dropped before
+/// the first word), and one with nothing speakable after it is dropped: every
+/// segment the pauses cut has a word to say, and the joined output starts and
+/// ends on speech.
+public enum SpokenTextPauseMarker {
+    public static let minimumMilliseconds = 1
+    public static let maximumMilliseconds = 30_000
+
+    // ASCII digits only: `\d` would also match a fullwidth digit, which `Int(_:)`
+    // does not parse; such text stays ordinary text.
+    private static let pattern = #"(?i)<([0-9]+)(ms|s)>"#
+
+    struct Match {
+        let range: TextUTF8Range
+        let milliseconds: Int
+    }
+
+    /// Whether `text` carries at least one marker, so it needs a long-form
+    /// project rather than one take.
+    public static func contains(_ text: String) -> Bool {
+        text.contains("<") && text.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// `text` without its markers; what is left to speak.
+    public static func removingMarkers(from text: String) -> String {
+        guard text.contains("<") else { return text }
+        return text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+    }
+
+    /// The pause one marker asks for, or nil when `marker` is not one.
+    public static func milliseconds(of marker: String) -> Int? {
+        guard let match = try? matches(in: marker).first,
+              match.range.lowerBound == 0, match.range.upperBound == marker.utf8.count else {
+            return nil
+        }
+        return match.milliseconds
+    }
+
+    static func matches(in text: String) throws -> [Match] {
+        guard text.contains("<") else { return [] }
+        let regex = try NSRegularExpression(pattern: pattern)
+        let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        return try regex.matches(in: text, range: fullRange).map { result in
+            guard let range = Range(result.range, in: text),
+                  let digits = Range(result.range(at: 1), in: text),
+                  let unit = Range(result.range(at: 2), in: text) else {
+                throw SpokenTextPlanningError.invalidSourceRange
+            }
+            // `Int(_:)` is nil past Int.max; such a marker is out of range too.
+            let value = Int(text[digits])
+            let milliseconds: Int? = text[unit].lowercased() == "s"
+                ? value.flatMap { $0 <= Int.max / 1_000 ? $0 * 1_000 : nil }
+                : value
+            guard let milliseconds,
+                  (minimumMilliseconds ... maximumMilliseconds).contains(milliseconds) else {
+                throw SpokenTextPlanningError.pauseOutOfRange(milliseconds: milliseconds ?? Int.max)
+            }
+            return Match(
+                range: TextUTF8Range(
+                    lowerBound: text.utf8.distance(from: text.utf8.startIndex, to: range.lowerBound),
+                    upperBound: text.utf8.distance(from: text.utf8.startIndex, to: range.upperBound)
+                ),
+                milliseconds: milliseconds
+            )
+        }
+    }
+}
+
+/// A pause the script asked for, at a position in the spoken text.
+public struct SpokenTextPause: Codable, Equatable, Hashable, Sendable {
+    /// UTF-8 offset into the spoken text; the silence goes before this byte.
+    public let spokenOffset: Int
+    public let milliseconds: Int
+
+    public init(spokenOffset: Int, milliseconds: Int) {
+        self.spokenOffset = spokenOffset
+        self.milliseconds = milliseconds
+    }
 }
 
 /// A half-open UTF-8 byte range. Byte offsets are used instead of `String.Index`
@@ -162,6 +267,9 @@ public struct SpokenTextPlan: Sendable {
     public let risks: [SpokenTextRisk]
     public let codeSwitchRanges: [SpokenTextCodeSwitchRange]
     public let transformationCount: Int
+    /// The script's pause markers, ascending by position, adjacent ones
+    /// summed; none before the first word or after the last.
+    public let pauses: [SpokenTextPause]
 
     public var evidence: SpokenTextPlanEvidence {
         let grouped = Dictionary(grouping: risks, by: \.kind)
@@ -245,11 +353,18 @@ public enum SpokenTextPlanner {
         }
 
         let originalDigest = originalTextDigest(for: originalText)
-        let detected = try detectedRisks(in: originalText)
+        let pauseMarkers = try SpokenTextPauseMarker.matches(in: originalText)
+        let detected = try detectedRisks(in: originalText).filter { match in
+            !pauseMarkers.contains { $0.range.overlaps(match.range) }
+        }
         let protectedRanges = detected
             .filter { $0.kind.protectsSegmentation }
             .map(\.range)
-        let normalized = normalize(originalText, protectedRanges: protectedRanges)
+        let normalized = try normalize(
+            originalText,
+            protectedRanges: protectedRanges,
+            pauseMarkers: pauseMarkers
+        )
         let spokenDigest = SpokenTextCanonical.digest(Data(normalized.text.utf8))
 
         let risks = detected.map { match in
@@ -296,7 +411,8 @@ public enum SpokenTextPlanner {
             policy: policy,
             risks: risks,
             codeSwitchRanges: resolvedCodeSwitches,
-            transformationCount: normalized.transformationCount
+            transformationCount: normalized.transformationCount,
+            pauses: normalized.pauses
         )
     }
 
@@ -309,6 +425,7 @@ public enum SpokenTextPlanner {
         let text: String
         let mappings: [MappingRun]
         let transformationCount: Int
+        let pauses: [SpokenTextPause]
     }
 
     private static func detectedRisks(in text: String) throws -> [RiskMatch] {
@@ -362,13 +479,20 @@ public enum SpokenTextPlanner {
 
     private static func normalize(
         _ original: String,
-        protectedRanges: [TextUTF8Range]
-    ) -> NormalizedText {
+        protectedRanges: [TextUTF8Range],
+        pauseMarkers: [SpokenTextPauseMarker.Match] = []
+    ) throws -> NormalizedText {
         var builder = NormalizationBuilder()
         var cursor = original.startIndex
         var pendingWhitespace: TextUTF8Range?
         var pendingWhitespaceText = ""
         var pendingNewlineCount = 0
+        var pauses: [SpokenTextPause] = []
+        var markers = pauseMarkers[...]
+        // A pause needs a word on each side: a stretch of only punctuation
+        // between two markers would be a take the model ends before any audio
+        // (U29), so the markers around it add up into one pause instead.
+        var speakableSinceLastPause = false
 
         func isProtected(_ range: TextUTF8Range) -> Bool {
             protectedRanges.contains(where: { $0.overlaps(range) })
@@ -380,6 +504,38 @@ public enum SpokenTextPlanner {
                 lowerBound: original.utf8.distance(from: original.utf8.startIndex, to: cursor),
                 upperBound: original.utf8.distance(from: original.utf8.startIndex, to: next)
             )
+
+            // A pause marker is removed, not spoken: the pause lands where the
+            // spoken text stands, before any whitespace still pending, so a
+            // marker between two words splits exactly there. Adjacent markers
+            // (with only whitespace between) add up at one position. A marker
+            // before the first word is dropped; one after the last word is
+            // dropped at the end. A marker the grapheme walk stepped over (its
+            // `<` joined the grapheme before it) is spoken as written, and
+            // never blocks the markers after it.
+            while let passed = markers.first, passed.range.lowerBound < sourceRange.lowerBound {
+                markers = markers.dropFirst()
+            }
+            if let marker = markers.first, marker.range.lowerBound == sourceRange.lowerBound {
+                markers = markers.dropFirst()
+                let markerEnd = original.utf8.index(
+                    original.utf8.startIndex, offsetBy: marker.range.upperBound
+                )
+                cursor = String.Index(markerEnd, within: original) ?? original.index(after: markerEnd)
+                builder.transformationCount += 1
+                if speakableSinceLastPause {
+                    pauses.append(SpokenTextPause(spokenOffset: builder.text.utf8.count, milliseconds: marker.milliseconds))
+                    speakableSinceLastPause = false
+                } else if let last = pauses.last {
+                    let total = last.milliseconds + marker.milliseconds
+                    guard total <= SpokenTextPauseMarker.maximumMilliseconds else {
+                        throw SpokenTextPlanningError.pauseOutOfRange(milliseconds: total)
+                    }
+                    pauses[pauses.count - 1] = SpokenTextPause(spokenOffset: last.spokenOffset, milliseconds: total)
+                }
+                continue
+            }
+
             let raw = String(original[cursor..<next])
             let isWhitespace = raw.unicodeScalars.allSatisfy {
                 CharacterSet.whitespacesAndNewlines.contains($0)
@@ -414,13 +570,21 @@ public enum SpokenTextPlanner {
 
             let replacement = normalizedCharacter(raw, protected: isProtected(sourceRange))
             builder.append(replacement, source: sourceRange, transformed: replacement != raw)
+            if SingleTakeScriptBudget.hasSpeakableContent(replacement) {
+                speakableSinceLastPause = true
+            }
             cursor = next
         }
+        if !speakableSinceLastPause, !pauses.isEmpty {
+            pauses.removeLast()
+        }
 
+        let text = builder.text.precomposedStringWithCanonicalMapping
         return NormalizedText(
-            text: builder.text.precomposedStringWithCanonicalMapping,
+            text: text,
             mappings: builder.mappings,
-            transformationCount: builder.transformationCount
+            transformationCount: builder.transformationCount,
+            pauses: pauses.filter { $0.spokenOffset > 0 && $0.spokenOffset < text.utf8.count }
         )
     }
 

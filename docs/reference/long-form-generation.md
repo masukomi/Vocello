@@ -21,8 +21,32 @@ iOS since 2026-07-24 — and what remains open. Source and `config/runtime-refac
 `LongTextGenerationRouter` routes a script into a long-form project when its single-take length
 passes 900 (`SingleTakeScriptBudget`, untrimmed): each Han, kana or Hangul character counts three,
 every other character one, so English keeps its 900-character take and Chinese or Japanese stops
-near 300 characters, inside the 2,048-token cap (U01). The iOS Studio, the Mac line batch's per-line
-check and `vocello generate` use the same predicate:
+near 300 characters, inside the 2,048-token cap (U01), or when it carries a pause marker. The iOS
+Studio, the Mac line batch's per-line check and `vocello generate` use the same predicate:
+
+**Pause markers (GitHub #117, since 2026-10-29).** A script may ask for silence in its own text:
+`<2s>`, `<250ms>` — an integer, then `s` or `ms`, inside angle brackets with no spaces, in either
+case (`SpokenTextPauseMarker`). The model tends to run past commas and full stops, and a marker is
+the one way to a pause of a chosen length. `SpokenTextPlanner` removes the marker from the spoken
+text and records the pause at its position (adjacent markers add up); `LongFormPlanner` ends a
+segment there whatever the token budget (`LongFormBoundaryKind.pause`, planner v3) with the
+marker's pause as the segment's `intendedPauseMilliseconds`, which replaces the boundary's default
+pause rather than adding to it; `BoundedLongFormAssembler` writes exactly that much silence at the
+join. Because only the join can insert silence, a script with a marker is a long-form project on
+every host whatever its length (`SingleTakeScriptBudget.requiresLongForm`), and `vocello generate
+--long-form never` refuses it. A pause is 1 ms to 30 s: a marker outside that range, or a run of
+adjacent markers that adds up past it, fails planning with the message the apps show for a
+planning failure (`SpokenTextPlanningError.pauseOutOfRange`). Text that is not exactly a marker
+(`<2 s>`, `<1.5s>`, `<two seconds>`, a fullwidth digit) is spoken as written. A pause needs a word on
+each side: a marker with nothing speakable before it since the previous pause joins that pause
+(`Hello <1s> ... <1s> world` is one 2 s pause after `Hello`), one before the first word is dropped,
+and one followed by nothing speakable is dropped (`Wait<2s>!` is the take `Wait!`), so no planned
+segment is a take the model would end before any audio (U29) and the joined output starts and ends
+on speech. Markers count for nothing in the script counter and a marker-only script has nothing to
+speak. The routing predicate reads the raw text, so `<2s>Go.` is a one-segment project with no
+pause. The error copy is English on every interface language (the planning-failure message wraps
+`localizedDescription`). Planner v3 re-derives every segment ID and sub-seed, so a seeded long-form
+take planned before it is not reproduced by the same seed.
 
 1. **Planning.** `SpokenTextPlanner` + `LongFormPlanner` produce a schema-v4 plan: normalization
    with typed transformation risks, protected spans (decimals, versions, URLs, abbreviations),
@@ -70,7 +94,11 @@ check and `vocello generate` use the same predicate:
 
 The ordinary line-separated batch (`MacLineBatchRunner`, macOS only) loops the shared single-take
 executor over the lines with the same QC, telemetry, and preview semantics; only the planning and
-assembly stages are long-form-specific. Its lines share one seed (the pinned one, if any) and one
+assembly stages are long-form-specific. A line with a pause marker is the exception: the runner
+runs it as a long-form project of this line alone, on the shared runner under its own Studio
+coordinator and without the live player, so its segments and joined row land in History as a
+project's do and the joined clip is the line's clip (its card plays it; the line's batch seed is
+the project's base seed). Its lines share one seed (the pinned one, if any) and one
 language resolved over all lines under Auto; a repeated line derives its own seed from the batch
 seed, a retry keeps each remaining line's seed, and a failed line's retry derives a fresh one.
 The sustained performance gate (`TTSEngineStore.hasSustainedPerformanceActivity`) holds across the

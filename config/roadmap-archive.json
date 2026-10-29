@@ -5740,6 +5740,28 @@
         "commit:44731ac7",
         "commit:071d1256"
       ]
+    },
+    {
+      "id": "BKL-49",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Script pause markers (<2s>, <250ms>) insert silence at the long-form join (GitHub #117)",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "A script with a <Ns> or <Nms> marker (integer, 1 ms to 30 s) runs as a long-form project on every host, the marker is not spoken, the planner ends a segment at it, the assembler writes exactly that much silence there instead of the boundary's default pause, an out-of-range marker is refused with a message, and the Mac line batch honours markers inside a line.",
+      "sourceOfTruth": [
+        "Sources/QwenVoiceCore/SpokenTextPlanning.swift",
+        "Sources/QwenVoiceCore/LongFormPlanning.swift",
+        "Sources/Services/MacLineBatchRunner.swift"
+      ],
+      "updated": "2026-10-29",
+      "notes": "Opened 2026-10-29 at the maintainer's request (GitHub #117): the model runs past commas and full stops, and users want dramatic pauses of a chosen length. Needs no iPhone, so it is closed in the change that adds it. Decisions (maintainer, 2026-10-29): any marker routes to long-form on all hosts; integers only, 1 ms to 30 s, out of range is refused; adjacent markers add up; a marker replaces the boundary's default pause; the Mac line batch inserts the silence too (a line with a marker runs as a project of its own). Closed 2026-10-29 in the change that adds it: SpokenTextPauseMarker parses <Ns>/<Nms> (1 ms to 30 s, adjacent markers summed, out of range refused with SpokenTextPlanningError.pauseOutOfRange), the planner v3 ends segments at LongFormBoundaryKind.pause with the marker's pause, SingleTakeScriptBudget.requiresLongForm routes marker scripts on both apps and the CLI, and the Mac line batch runs a marker line as a project of its own. Covered by the planner, assembler, policy and CLI unit tests.",
+      "evidence": [
+        "file:Sources/QwenVoiceCore/SpokenTextPlanning.swift",
+        "file:Sources/QwenVoiceCore/LongFormPlanning.swift",
+        "file:Sources/Services/MacLineBatchRunner.swift",
+        "file:Tests/VocelloCoreTests/SpokenTextPlanningTests.swift",
+        "doc:docs/reference/long-form-generation.md"
+      ]
     }
   ]
 }

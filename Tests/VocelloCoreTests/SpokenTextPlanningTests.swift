@@ -146,6 +146,122 @@ final class SpokenTextPlanningTests: XCTestCase {
         XCTAssertFalse(plan.evidence.segments.contains { $0.boundary == .paragraph })
     }
 
+    // MARK: - Pause markers (GitHub #117)
+
+    /// `<2s>` / `<250ms>` markers leave the spoken text and become pauses at
+    /// the position they held, before the whitespace around them; adjacent
+    /// markers add up at one position; a leading or trailing marker is dropped.
+    func testPauseMarkersBecomePausesAtTheirPosition() throws {
+        let plan = try SpokenTextPlanner.plan(
+            originalText: "<1s> Wait <2s> for <250ms> <750MS> it.\n\n<3S>Done <5s>"
+        )
+        XCTAssertEqual(plan.spokenText, "Wait for it.\n\nDone")
+        XCTAssertEqual(plan.pauses, [
+            SpokenTextPause(spokenOffset: 4, milliseconds: 2_000),
+            SpokenTextPause(spokenOffset: 8, milliseconds: 1_000),
+            SpokenTextPause(spokenOffset: 12, milliseconds: 3_000),
+        ])
+        XCTAssertEqual(plan.evidence.spokenTextUTF8ByteCount, plan.spokenText.utf8.count)
+        XCTAssertGreaterThan(plan.transformationCount, 0)
+        for pause in plan.pauses {
+            XCTAssertTrue(plan.spokenText.utf8.index(plan.spokenText.utf8.startIndex, offsetBy: pause.spokenOffset)
+                .samePosition(in: plan.spokenText) != nil)
+        }
+
+        let plain = try SpokenTextPlanner.plan(originalText: "No markers here.")
+        XCTAssertEqual(plain.pauses, [])
+        XCTAssertEqual(plain.transformationCount, 0)
+    }
+
+    /// Only the exact shape is a marker: a space, a decimal, or words inside
+    /// the brackets stay text and are spoken as written. A marker between
+    /// words with no spaces still splits there.
+    func testOnlyExactPauseMarkersAreRemoved() throws {
+        for text in ["Hi <1 s> there.", "Hi <1.5s> there.", "Hi <two seconds> there.", "a < b and b > c", "Hi <1m> there."] {
+            let plan = try SpokenTextPlanner.plan(originalText: text)
+            XCTAssertEqual(plan.spokenText, text)
+            XCTAssertEqual(plan.pauses, [])
+        }
+        let tight = try SpokenTextPlanner.plan(originalText: "Hello<1s>world")
+        XCTAssertEqual(tight.spokenText, "Helloworld")
+        XCTAssertEqual(tight.pauses, [SpokenTextPause(spokenOffset: 5, milliseconds: 1_000)])
+        XCTAssertEqual(SpokenTextPauseMarker.milliseconds(of: "<2s>"), 2_000)
+        XCTAssertEqual(SpokenTextPauseMarker.milliseconds(of: "<250ms>"), 250)
+        XCTAssertNil(SpokenTextPauseMarker.milliseconds(of: " <2s>"))
+        XCTAssertNil(SpokenTextPauseMarker.milliseconds(of: "<2 s>"))
+        XCTAssertEqual(SpokenTextPauseMarker.removingMarkers(from: "a<1s>b<2ms>c"), "abc")
+    }
+
+    /// Offsets are UTF-8 bytes of the spoken text, so multi-byte text before a
+    /// marker counts its bytes; a marker beside a protected form leaves the
+    /// form intact; a fullwidth digit is not a marker.
+    func testPauseOffsetsAreUTF8BytesAndProtectedFormsStayIntact() throws {
+        for (text, spoken, offset) in [
+            ("Café <1s> bar", "Café bar", 5),
+            ("日本語<1s>です", "日本語です", 9),
+            ("Dr. <1s> Smith", "Dr. Smith", 3),
+            ("v1.2 <1s> v1.3", "v1.2 v1.3", 4),
+        ] {
+            let plan = try SpokenTextPlanner.plan(originalText: text)
+            XCTAssertEqual(plan.spokenText, spoken, text)
+            XCTAssertEqual(plan.pauses, [SpokenTextPause(spokenOffset: offset, milliseconds: 1_000)], text)
+            let longForm = try LongFormPlanner.plan(
+                spokenTextPlan: plan,
+                configuration: LongFormPlanningConfiguration(runtimeTokenLimit: 1_000, baseSeed: 1)
+            )
+            XCTAssertEqual(longForm.segments.count, 2, text)
+            XCTAssertEqual(longForm.evidence.segments[0].spokenRange.range.upperBound, offset, text)
+            XCTAssertEqual(longForm.evidence.segments[0].boundary, .pause, text)
+        }
+        let fullwidth = try SpokenTextPlanner.plan(originalText: "Hi <２s> there.")
+        XCTAssertEqual(fullwidth.spokenText, "Hi <2s> there.")
+        XCTAssertEqual(fullwidth.pauses, [])
+        XCTAssertFalse(SpokenTextPauseMarker.contains("Hi <２s> there."))
+    }
+
+    /// A pause needs a word on each side: a stretch of only punctuation between
+    /// two markers folds them into one pause, a marker before the first word is
+    /// dropped and one followed by nothing speakable is dropped, so no planned
+    /// segment is a take the model would end before any audio (U29).
+    func testPausesNeverLeaveAnUnspeakableSegment() throws {
+        let trailingPunctuation = try SpokenTextPlanner.plan(originalText: "Wait<2s>!")
+        XCTAssertEqual(trailingPunctuation.spokenText, "Wait!")
+        XCTAssertEqual(trailingPunctuation.pauses, [])
+        let between = try SpokenTextPlanner.plan(originalText: "Hello <1s> ... <1s> world")
+        XCTAssertEqual(between.spokenText, "Hello ... world")
+        XCTAssertEqual(between.pauses, [SpokenTextPause(spokenOffset: 5, milliseconds: 2_000)])
+        let leading = try SpokenTextPlanner.plan(originalText: "... <1s> Hello <1s> there")
+        XCTAssertEqual(leading.pauses, [SpokenTextPause(spokenOffset: 9, milliseconds: 1_000)])
+        let plan = try LongFormPlanner.plan(
+            spokenTextPlan: between,
+            configuration: LongFormPlanningConfiguration(runtimeTokenLimit: 1_000, baseSeed: 1)
+        )
+        XCTAssertEqual(plan.segments.map(\.spokenTextForGeneration), ["Hello", "... world"])
+        for segment in plan.segments {
+            XCTAssertTrue(SingleTakeScriptBudget.hasSpeakableContent(segment.spokenTextForGeneration))
+        }
+    }
+
+    /// A marker outside 1 ms to 30 s is refused, as is a run of adjacent markers
+    /// that adds up past 30 s; a run that stays inside is one pause.
+    func testPauseMarkersOutsideTheRangeAreRefused() throws {
+        for (text, milliseconds) in [("Hi <0ms> there.", 0), ("Hi <0s> there.", 0), ("Hi <31s> there.", 31_000),
+                                     ("Hi <30001ms> there.", 30_001), ("Hi <20s> <10001ms> there.", 30_001)] {
+            XCTAssertThrowsError(try SpokenTextPlanner.plan(originalText: text), text) { error in
+                XCTAssertEqual(error as? SpokenTextPlanningError, .pauseOutOfRange(milliseconds: milliseconds), text)
+                XCTAssertTrue(error.localizedDescription.contains("\(milliseconds) ms"), error.localizedDescription)
+            }
+        }
+        XCTAssertThrowsError(try SpokenTextPlanner.plan(originalText: "Hi <99999999999999999999s> there.")) { error in
+            XCTAssertEqual(error as? SpokenTextPlanningError, .pauseOutOfRange(milliseconds: Int.max))
+        }
+        // A leading out-of-range marker is still refused, not dropped.
+        XCTAssertThrowsError(try SpokenTextPlanner.plan(originalText: "<40s> Hi there."))
+        let edge = try SpokenTextPlanner.plan(originalText: "Hi <1ms> <29999ms> there. <30s> Yes.")
+        XCTAssertEqual(edge.spokenText, "Hi there. Yes.")
+        XCTAssertEqual(edge.pauses.map(\.milliseconds), [30_000, 30_000])
+    }
+
     func testNormalizationIsIdempotent() throws {
         let original = "  Cafe\u{301}\u{00A0}\u{00A0}\u{201C}hello\u{201D}\r\n\r\n\u{FF11}\u{FF12}\u{FF13}\u{FF0E}  "
         let first = try SpokenTextPlanner.plan(originalText: original)

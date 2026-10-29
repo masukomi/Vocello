@@ -38,6 +38,9 @@ struct GenerationTextLimitPolicy {
         /// punctuation, symbols or emoji keeps Generate disabled like an empty
         /// one, because the model ends such a take before any audio.
         let hasSpeakableText: Bool
+        /// The script carries a `<2s>` / `<250ms>` pause marker (GitHub #117),
+        /// which only a long-form project can honour.
+        let hasPauseMarker: Bool
 
         /// Characters left for a single take, in the script's own characters:
         /// Chinese or Japanese characters for a CJK script, letters otherwise.
@@ -48,9 +51,10 @@ struct GenerationTextLimitPolicy {
                 : remainingLength
         }
 
-        /// Scripts above the single-take limit run as a long-form project.
+        /// Scripts above the single-take limit, and scripts with a pause
+        /// marker, run as a long-form project.
         var routesToLongForm: Bool {
-            singleTakeLength > limit
+            singleTakeLength > limit || hasPauseMarker
         }
 
         /// Only the hard long-form ceiling blocks generation.
@@ -78,15 +82,16 @@ struct GenerationTextLimitPolicy {
             singleTakeLength: measure.singleTakeLength,
             countsEastAsianCharacters: measure.eastAsianCharacters * 2 > measure.characters,
             trimmedIsEmpty: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            hasSpeakableText: measure.hasSpeakableContent
+            hasSpeakableText: measure.hasSpeakableContent,
+            hasPauseMarker: SpokenTextPauseMarker.contains(text)
         )
     }
 
-    /// Whether a single take may carry `text`; above the limit it is a
-    /// long-form project. One predicate for both apps, the Mac line batch and
-    /// the CLI (`SingleTakeScriptBudget`).
-    static func exceedsSingleTake(_ text: String) -> Bool {
-        SingleTakeScriptBudget.exceedsSingleTake(text)
+    /// Whether `text` runs as a long-form project: above the single-take limit,
+    /// or carrying a pause marker. One predicate for both apps and the CLI
+    /// (`SingleTakeScriptBudget`); the Mac line batch checks the length alone.
+    static func requiresLongForm(_ text: String) -> Bool {
+        SingleTakeScriptBudget.requiresLongForm(text)
     }
 
     /// Whether a script has anything to speak (U29).

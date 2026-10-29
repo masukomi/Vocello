@@ -11,6 +11,8 @@ import QwenVoiceCore
 /// Cancellation goes through the engine barrier the way the long-form
 /// coordinator cancels: the store's typed cancellation closes the attempt of a
 /// user cancel, and a batch the engine cancelled closes its own (A14-01).
+/// A line with a `<2s>` / `<250ms>` pause marker (GitHub #117) runs as a
+/// long-form project of takes around its pauses (`runPausedLine`).
 @MainActor
 @Observable
 final class MacLineBatchRunner {
@@ -36,6 +38,8 @@ final class MacLineBatchRunner {
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private var cancelTask: Task<Void, Never>?
     @ObservationIgnored private var cancellationState = MacLineBatchCancellationState()
+    /// The Stop the long-form runner of a paused line honours (`runPausedLine`).
+    @ObservationIgnored private var longFormCancellation = IOSLongFormCancellationState()
     @ObservationIgnored private var restartFailedMessage: String?
 
     init() {}
@@ -74,6 +78,7 @@ final class MacLineBatchRunner {
         restartFailedMessage = nil
         cancelTask = nil
         cancellationState = MacLineBatchCancellationState()
+        longFormCancellation = IOSLongFormCancellationState()
         let cancellation = cancellationState
         items = request.lines.enumerated().map { index, line in
             Item(index: index, line: line, status: .pending)
@@ -116,10 +121,12 @@ final class MacLineBatchRunner {
         isCancelling = true
         progress.statusMessage = MacInterfaceText.batchCancelling
         let cancellation = cancellationState
+        let longFormCancellation = longFormCancellation
         runTask?.cancel()
         audioPlayer.abortLivePreviewIfNeeded()
         cancelTask = Task { [weak self] in
             await cancellation.request()
+            await longFormCancellation.request()
             do {
                 try await ttsEngine.cancelActiveGeneration()
                 studioCoordinator.completeCancellation(attempt: attempt)
@@ -194,6 +201,22 @@ final class MacLineBatchRunner {
                 estimatedAudioDuration: LivePreviewEstimate(text: line)?.estimatedAudioDuration ?? 0
             ), attempt: attempt)
 
+            if SpokenTextPauseMarker.contains(line) {
+                switch await runPausedLine(line, index: index, request: request, ttsEngine: ttsEngine) {
+                case .saved(let audioPath, let item):
+                    items[index].status = .saved(audioPath: audioPath)
+                    lastSaved = item
+                    publish(active: index, message: MacInterfaceText.batchGeneratingItem(String(index + 1), String(total)))
+                    continue
+                case .cancelled:
+                    markCancelled(startingAt: index)
+                    return (.cancelled(items: items, restartFailedMessage: nil), lastSaved)
+                case .failed(let message):
+                    items[index].status = .failed(message: message)
+                    return (.failed(items: items, message: message), lastSaved)
+                }
+            }
+
             do {
                 let outputPath = makeOutputPath(subfolder: request.outputSubfolder)
                 guard let generationRequest = request.generationRequest(
@@ -233,6 +256,96 @@ final class MacLineBatchRunner {
         return (.completed(items: items), lastSaved)
     }
 
+    private enum PausedLineOutcome {
+        case saved(audioPath: String, item: IOSStudioInlinePlayerItem)
+        case cancelled
+        case failed(message: String)
+    }
+
+    /// A line with a pause marker is one take per stretch between its pauses,
+    /// joined with exactly the silence the markers ask for: the apps' long-form
+    /// project, run by the shared runner on this line alone (GitHub #117). It
+    /// runs under its own Studio coordinator, so the batch's attempt stays the
+    /// batch's, and without the live player: its segments and joined row land
+    /// in History as a project's do, and the joined clip is the line's clip,
+    /// which the inline card plays itself. The line's batch seed is the
+    /// project's base seed, so the batch still reproduces from its seed.
+    private func runPausedLine(
+        _ line: String,
+        index: Int,
+        request: Request,
+        ttsEngine: TTSEngineStore
+    ) async -> PausedLineOutcome {
+        guard let model = TTSModel.model(id: request.modelID) else {
+            return .failed(message: MacInterfaceText.batchModelConfigurationMissing)
+        }
+        let plan: LongFormPlan
+        do {
+            plan = try IOSLongFormCoordinator.plan(originalText: line, baseSeed: request.seed(forLineAt: index))
+        } catch {
+            return .failed(message: MacInterfaceText.batchPlanningFailed(error.localizedDescription))
+        }
+        let projectRequest = IOSLongFormProjectRequest(
+            mode: request.mode,
+            model: model,
+            plan: plan,
+            voice: request.voice,
+            emotion: request.emotion,
+            deliveryInstructionCellID: request.deliveryInstructionCellID,
+            languageHint: request.language.rawValue,
+            voiceDescription: request.voiceDescription,
+            refAudio: request.refAudio,
+            refText: request.refText,
+            preparedVoiceID: request.preparedVoiceID
+        )
+        let presentation = MacInterfaceText.presentation
+        let studio = StudioGenerationCoordinator(mode: request.mode, presentation: { presentation }, announce: { _ in })
+        // A fresh coordinator has no attempt running, so it always starts one.
+        guard let attempt = studio.start() else {
+            return .failed(message: MacInterfaceText.batchBusy)
+        }
+        let runner = IOSLongFormProjectRunner(
+            ttsEngine: ttsEngine,
+            audioPlayer: MacLineBatchSilentPlayback(),
+            cancellationState: longFormCancellation,
+            hooks: MacStudioLongFormPlatformHooks(),
+            services: IOSLongFormProductionServices()
+        )
+        let initial = projectRequest.lines.enumerated().map {
+            IOSLongFormSegmentState(index: $0, line: $1, status: .pending)
+        }
+        let outcome = await runner.run(
+            request: projectRequest,
+            initialSegments: initial,
+            priorReplacements: [],
+            onProgress: { _ in },
+            onSegmentsUpdated: { _ in },
+            studioCoordinator: studio,
+            studioAttempt: attempt
+        )
+        switch outcome {
+        case .completed(_, let joinedAudioPath, _):
+            return .saved(
+                audioPath: joinedAudioPath,
+                item: IOSStudioInlinePlayerItem(
+                    generationID: UUID(),
+                    audioURL: URL(fileURLWithPath: joinedAudioPath),
+                    voiceName: request.displayVoiceName,
+                    modeLabel: request.modeLabel,
+                    mode: request.mode,
+                    transcript: line,
+                    waveformSeed: VocelloStableVisualHash.int(line),
+                    autoplay: false,
+                    ownedBySharedPlayer: false
+                )
+            )
+        case .cancelled:
+            return .cancelled
+        case .failed(_, let message):
+            return .failed(message: message)
+        }
+    }
+
     private func finish(
         _ outcome: Outcome,
         lastSaved: IOSStudioInlinePlayerItem?,
@@ -270,6 +383,18 @@ actor MacLineBatchCancellationState {
     private var isRequested = false
     func request() { isRequested = true }
     func wasRequested() -> Bool { isRequested }
+}
+
+/// No live narration for a paused line's project: the batch's single takes
+/// own the shared player, and the line's joined clip plays from its card.
+@MainActor
+private final class MacLineBatchSilentPlayback: IOSLongFormAudioPlayback {
+    func beginGenerationPlayback(operationID: UUID, mode: GenerationMode) {}
+    func setLivePreviewEstimate(_ estimate: LivePreviewEstimate?) {}
+    func prepareStreamingPreview(title: String, shouldAutoPlay: Bool, generationID: UUID?, playbackOperationID: UUID?) {}
+    func completeStreamingPreview(result: GenerationResult, title: String, shouldAutoPlay: Bool, playbackOperationID: UUID?) {}
+    func abortLivePreviewIfNeeded() {}
+    func finishGenerationPreview(playbackOperationID: UUID) {}
 }
 
 extension MacLineBatchRequest {

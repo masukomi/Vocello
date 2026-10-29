@@ -251,8 +251,11 @@ the file that failed; a stale card cannot display or control another clip's fail
 ### Batch generation
 
 Generate automatically selects long-form above the shared 900-character threshold (a Han, kana
-or Hangul character counts three, `SingleTakeScriptBudget`). The
-line-by-line toggle overrides both single-take and long-form routing in all three Studio modes.
+or Hangul character counts three, `SingleTakeScriptBudget`) and for any script with a pause
+marker (`<2s>`, `<250ms>`; `docs/reference/long-form-generation.md`). The
+line-by-line toggle overrides both single-take and long-form routing in all three Studio modes;
+a line with a pause marker then runs as a long-form project of its own, and its joined clip is
+the line's clip.
 Switching it off restores automatic routing. The batch sheet receives the current script and
 selected segmentation, with its existing review, Generate all, cancel and recovery actions.
 

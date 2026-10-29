@@ -1155,16 +1155,17 @@ public enum GenerateCommand {
         args.string("long-form").flatMap(LongFormRoute.init(rawValue:)) ?? .auto
     }
 
-    /// Whether the take runs as a long-form project: a script past one take does
-    /// unless `never`, as the apps route it (`LongTextGenerationRouter`), and
-    /// `always` runs any script as one. Empty or unspeakable text is refused.
+    /// Whether the take runs as a long-form project: a script past one take, or
+    /// with a `<2s>` / `<250ms>` pause marker (GitHub #117), does unless `never`,
+    /// as the apps route it (`LongTextGenerationRouter`), and `always` runs any
+    /// script as one. Empty or unspeakable text is refused.
     static func routesToLongForm(_ text: String, route: LongFormRoute) throws -> Bool {
         guard route != .never else {
             try validateSingleTakeText(text, longFormHint: "drop --long-form never to run it as a long-form project")
             return false
         }
         try validateSpeakableText(text)
-        return route == .always || SingleTakeScriptBudget.measure(text).exceedsSingleTake
+        return route == .always || SingleTakeScriptBudget.requiresLongForm(text)
     }
 
     private static func validateSpeakableText(_ text: String) throws {
@@ -1178,9 +1179,10 @@ public enum GenerateCommand {
 
     /// Refuses, before the engine boots, a script one take cannot speak: empty,
     /// nothing to speak (only punctuation, symbols or emoji, which the model
-    /// ends before any audio, U29), or past the apps' single-take limit (CJK
+    /// ends before any audio, U29), past the apps' single-take limit (CJK
     /// characters count three, `SingleTakeScriptBudget`), which would spend
-    /// minutes on a take that runs out of tokens (P15-03).
+    /// minutes on a take that runs out of tokens (P15-03), or carrying a pause
+    /// marker, which only a long-form project turns into silence (GitHub #117).
     static func validateSingleTakeText(
         _ text: String,
         longFormHint: String = "run it as a long-form project with vocello batch --long-form --file <path>, which reads each line as one project"
@@ -1194,6 +1196,12 @@ public enum GenerateCommand {
                     + "\(SingleTakeScriptBudget.characterLimit), or about "
                     + "\(SingleTakeScriptBudget.characterLimit / SingleTakeScriptBudget.eastAsianCharacterWeight) "
                     + "Chinese, Japanese or Korean characters) — \(longFormHint)"
+            )
+        }
+        guard !SpokenTextPauseMarker.contains(text) else {
+            throw CLIError(
+                .invalidInput,
+                "text has a pause marker (<2s>, <250ms>), which one take cannot honour — \(longFormHint)"
             )
         }
     }

@@ -166,7 +166,7 @@ LONG_FORM_KEYS = ("schemaVersion", "algorithmVersion", "sampleRate", "segmentCou
 LONG_FORM_SEGMENT_KEYS = ("index", "boundary", "intendedPauseMilliseconds", "effectiveSeed", "durationSeconds",
                           "finishReason", "wavSHA256", "engineIntrospection")
 LONG_FORM_BOUNDARIES = frozenset({"paragraph", "sentence", "semicolon_or_colon", "safe_clause", "whitespace",
-                                  "grapheme", "end_of_text"})
+                                  "grapheme", "end_of_text", "pause"})
 # A clone take's reference clip as the manifest records it (the copy beside the manifest, never the corpus path).
 REFERENCE_KEYS = ("wavPath", "wavSHA256", "referenceKey", "corpus", "clipID", "speaker", "gender", "language",
                   "durationSeconds", "transcriptSHA256")

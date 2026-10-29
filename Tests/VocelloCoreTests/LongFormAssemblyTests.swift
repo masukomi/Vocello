@@ -244,6 +244,29 @@ final class LongFormAssemblyTests: XCTestCase {
         XCTAssertEqual(evidence.segments[1].insertedPauseOutputRange.count, 0)
     }
 
+    /// GitHub #117: a planned `<2s>` pause is written as exactly that much
+    /// silence after its segment, and the joined length counts it.
+    @concurrent func testScriptPauseIsWrittenAsExactlyThatMuchSilence() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let first = try fixture.makeAudioFile(name: "before", audibleFrames: 100, edgeSilence: 0)
+        let second = try fixture.makeAudioFile(name: "after", audibleFrames: 100, edgeSilence: 0)
+        let evidence = try await BoundedLongFormAssembler.assemble(
+            segments: [
+                LongFormAssemblySegmentSource(
+                    segmentID: "before", audioURL: first, boundary: .pause, intendedPauseMilliseconds: 2_000
+                ),
+                LongFormAssemblySegmentSource(segmentID: "after", audioURL: second, boundary: .endOfText),
+            ],
+            outputURL: fixture.directory.appendingPathComponent("joined.wav"),
+            configuration: fixture.configuration
+        )
+
+        XCTAssertEqual(evidence.segments[0].boundary, .pause)
+        XCTAssertEqual(evidence.segments[0].insertedPauseOutputRange.count, 48_000)
+        XCTAssertEqual(evidence.outputFrameCount, 200 + 48_000)
+    }
+
     @concurrent func testHundredSegmentsRetainFixedWorkingSetProxy() async throws {
         let fixture = try Fixture(blockFrames: 128)
         defer { fixture.cleanup() }

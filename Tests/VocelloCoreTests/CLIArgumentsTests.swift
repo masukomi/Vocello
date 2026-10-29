@@ -425,6 +425,11 @@ final class CLIArgumentsTests: XCTestCase {
         for text in ["Hi", "Hello there.", String(repeating: "a", count: 900), String(repeating: "火", count: 300)] {
             XCTAssertNil(refusal(text), "\(text.prefix(12)) (\(text.count))")
         }
+        // GitHub #117: a pause marker needs the long-form join; one take is refused.
+        let paused = try XCTUnwrap(refusal("Hi <1s> there."))
+        XCTAssertTrue(paused.hasPrefix("text has a pause marker"), paused)
+        XCTAssertTrue(paused.contains("vocello batch --long-form"), paused)
+        XCTAssertNil(refusal("Hi <1 s> there."))
     }
 
     /// A short-form `batch` line is one take: every line is checked by the

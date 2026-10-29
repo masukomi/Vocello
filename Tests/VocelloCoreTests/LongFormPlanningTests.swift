@@ -506,12 +506,81 @@ final class LongFormPlanningTests: XCTestCase {
         return plan.segments[0].evidence.conservativeTokenEstimate
     }
 
-    func testPlanEvidenceCarriesPlannerVersion2() throws {
+    func testPlanEvidenceCarriesPlannerVersion3() throws {
         let plan = try makePlan("One sentence only.", tokenLimit: 50)
-        XCTAssertEqual(plan.evidence.plannerAlgorithmVersion, 2)
+        XCTAssertEqual(plan.evidence.plannerAlgorithmVersion, 3)
         XCTAssertEqual(
-            LongFormPlanningConfiguration.currentPlannerAlgorithmVersion, 2
+            LongFormPlanningConfiguration.currentPlannerAlgorithmVersion, 3
         )
+    }
+
+    // MARK: - Planner v3 (pause markers, GitHub #117)
+
+    /// A `<2s>` marker ends a segment where it stands, whatever the budget, and
+    /// the segment's pause is the marker's, not the boundary kind's default.
+    func testPauseMarkerEndsASegmentWithItsOwnPause() throws {
+        let plan = try makePlan(
+            "Wait for it <2s> here it comes. <250ms>And the rest of the sentence runs on.",
+            tokenLimit: 100_000
+        )
+        XCTAssertEqual(plan.segments.map(\.spokenTextForGeneration), [
+            "Wait for it",
+            "here it comes.",
+            "And the rest of the sentence runs on.",
+        ])
+        XCTAssertEqual(plan.evidence.segments.map(\.boundary), [.pause, .pause, .endOfText])
+        XCTAssertEqual(plan.evidence.segments.map(\.intendedPauseMilliseconds), [2_000, 250, 0])
+        XCTAssertEqual(LongFormBoundaryKind.pause.intendedPauseMilliseconds, 0)
+    }
+
+    /// A marker after a sentence end replaces the sentence pause rather than
+    /// adding to it; the budget still splits the stretches between markers.
+    func testPauseMarkerReplacesTheBoundaryPauseAndBudgetSplitsBetweenMarkers() throws {
+        let plan = try makePlan(
+            "First sentence ends. <1s> The second sentence is long enough to need two windows of its own.",
+            tokenLimit: 12
+        )
+        let boundaries = plan.evidence.segments.map(\.boundary)
+        XCTAssertEqual(boundaries.first, .pause)
+        XCTAssertEqual(plan.evidence.segments.first?.intendedPauseMilliseconds, 1_000)
+        XCTAssertGreaterThan(plan.segments.count, 2)
+        XCTAssertEqual(boundaries.filter { $0 == .pause }.count, 1)
+        XCTAssertEqual(
+            plan.segments.map(\.spokenTextForGeneration).joined(separator: " "),
+            "First sentence ends. The second sentence is long enough to need two windows of its own."
+        )
+    }
+
+    /// The pause is part of a segment's identity: the same script with a
+    /// different pause plans different segment IDs and sub-seeds.
+    func testPauseLengthIsPartOfSegmentIdentity() throws {
+        let one = try makePlan("Before <1s> after.", tokenLimit: 50)
+        let two = try makePlan("Before <2s> after.", tokenLimit: 50)
+        XCTAssertEqual(one.segments.map(\.spokenTextForGeneration), two.segments.map(\.spokenTextForGeneration))
+        XCTAssertNotEqual(one.segments[0].segmentID, two.segments[0].segmentID)
+        XCTAssertNotEqual(one.segments[0].evidence.effectiveSubseed, two.segments[0].evidence.effectiveSubseed)
+        XCTAssertNotEqual(one.evidence.planDigest, two.evidence.planDigest)
+    }
+
+    /// The tail rebalance never moves a pause boundary.
+    func testTailRebalanceLeavesPauseBoundariesAlone() throws {
+        let head = "The northern road climbs steadily through terraced fields and past low stone walls."
+        let plan = try makePlan(head + " <3s> Few linger.", tokenLimit: 100_000)
+        XCTAssertEqual(plan.segments.map(\.spokenTextForGeneration), [head, "Few linger."])
+        XCTAssertEqual(plan.evidence.segments[0].boundary, .pause)
+        XCTAssertEqual(plan.evidence.segments[0].intendedPauseMilliseconds, 3_000)
+    }
+
+    /// A script that is only markers has nothing to speak, and a marker-bearing
+    /// script of any length needs a long-form project.
+    func testPauseMarkersRouteToLongFormAndCountForNothing() {
+        XCTAssertTrue(SingleTakeScriptBudget.requiresLongForm("Hi <1s> there."))
+        XCTAssertFalse(SingleTakeScriptBudget.exceedsSingleTake("Hi <1s> there."))
+        XCTAssertFalse(SingleTakeScriptBudget.requiresLongForm("Hi <1 s> there."))
+        XCTAssertFalse(SingleTakeScriptBudget.hasSpeakableContent("<1s> <250ms>"))
+        XCTAssertTrue(SingleTakeScriptBudget.hasSpeakableContent("<1s> a"))
+        XCTAssertEqual(SingleTakeScriptBudget.measure("ab<10s>").characters, 2)
+        XCTAssertFalse(SingleTakeScriptBudget.exceedsSingleTake(String(repeating: "a", count: 900) + "<30s>"))
     }
 
     func testTailRebalanceAvoidsOrphanFinalSegment() throws {

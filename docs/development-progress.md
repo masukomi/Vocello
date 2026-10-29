@@ -34,7 +34,11 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
   4. Triage Public Beta feedback and crashes as they arrive.
 - **Git:** `origin/main` is `d37583a3` (CI run 40792875949 passed): build 27 (RF-37), RF-38's farm
   smoke test and script, and RF-39's review of the docs and roadmap (closed). Later checkpoint
-  commits are local.
+  commits are local, as is BKL-49 (GitHub #117: `<2s>` / `<250ms>` script pause markers, closed in
+  its own commit): its six core-test suites pass on this Mac (89 tests), the Mac app builds and
+  SwiftLint is clean (Metal Toolchain and the pinned tools installed on October 29); the iOS
+  compile waits on the iOS platform component. BKL-49 stays on this personal copy and is not
+  pushed (maintainer, October 29), so the freeze rule's rejection of its subject stands unresolved.
 - **Decisions waiting:** RF-12 and RF-35 passed their October 27 due dates. RF-12's last row (the
   owned export in Airplane Mode) waits on RF-02, and RF-35 on a download completing over cellular.
   Each needs a recorded decision: move the date, cut the row or close the item.

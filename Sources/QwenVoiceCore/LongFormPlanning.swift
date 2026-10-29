@@ -22,7 +22,13 @@ public enum LongFormBoundaryKind: String, Codable, CaseIterable, Hashable, Senda
     case whitespace
     case grapheme
     case endOfText = "end_of_text"
+    /// A pause the script asked for with a `<2s>` or `<250ms>` marker (GitHub
+    /// #117). The segment ends there whatever the token budget, and its
+    /// evidence carries the marker's pause rather than this kind's default.
+    case pause
 
+    /// Chosen by the planner's window scan among the candidates in a window;
+    /// `endOfText` and `pause` are forced, never chosen.
     fileprivate var precedence: Int {
         switch self {
         case .paragraph: 0
@@ -31,9 +37,11 @@ public enum LongFormBoundaryKind: String, Codable, CaseIterable, Hashable, Senda
         case .safeClause: 3
         case .whitespace: 4
         case .grapheme: 5
-        case .endOfText: -1
+        case .endOfText, .pause: -1
         }
     }
+
+    fileprivate var isForced: Bool { precedence < 0 }
 
     public var intendedPauseMilliseconds: Int {
         switch self {
@@ -42,7 +50,7 @@ public enum LongFormBoundaryKind: String, Codable, CaseIterable, Hashable, Senda
         case .semicolonOrColon: 180
         case .safeClause: 120
         case .whitespace: 80
-        case .grapheme, .endOfText: 0
+        case .grapheme, .endOfText, .pause: 0
         }
     }
 }
@@ -68,7 +76,10 @@ public struct LongFormPlanningConfiguration: Codable, Equatable, Hashable, Senda
     // (docs/decisions/long-form-context-planning-v2.md). The version participates in
     // segment/plan identity serialization, so new plans re-derive IDs and sub-seeds;
     // retained projects replay their recorded plans untouched.
-    public static let currentPlannerAlgorithmVersion = 2
+    // v3 (2026-10-29, GitHub #117): a script's `<2s>` / `<250ms>` pause markers end
+    // segments (`LongFormBoundaryKind.pause`), and a segment's pause joins its
+    // identity serialization.
+    public static let currentPlannerAlgorithmVersion = 3
     public static let currentTokenEstimatorVersion = 1
 
     public let plannerAlgorithmVersion: Int
@@ -212,6 +223,7 @@ public enum LongFormPlanner {
         let configuration = try configuration.validated()
         let text = spokenTextPlan.spokenText
         let protectedRanges = spokenTextPlan.protectedSpokenRanges
+        let pauseStops = try pauseStops(in: text, pauses: spokenTextPlan.pauses)
         var drafts: [SegmentDraft] = []
         var start = text.startIndex
 
@@ -219,14 +231,22 @@ public enum LongFormPlanner {
             start = text.indexAfterWhitespace(from: start)
             guard start < text.endIndex else { break }
 
+            // A pause marker is a hard stop: the window never reads past the
+            // next one, so the segment ends there when the budget reaches it.
+            let nextPause = pauseStops.first { $0.index > start }
             let scan = try scanWindow(
                 text: text,
                 start: start,
                 tokenLimit: configuration.runtimeTokenLimit,
-                protectedRanges: protectedRanges
+                protectedRanges: protectedRanges,
+                hardStop: nextPause?.index
             )
             var selection: BoundaryCandidate
-            if scan.maximumEnd == text.endIndex {
+            var pauseMilliseconds: Int?
+            if let nextPause, scan.maximumEnd == nextPause.index {
+                selection = BoundaryCandidate(index: nextPause.index, kind: .pause)
+                pauseMilliseconds = nextPause.milliseconds
+            } else if scan.maximumEnd == text.endIndex {
                 selection = BoundaryCandidate(index: text.endIndex, kind: .endOfText)
             } else if let selected = preferredBoundary(from: scan.candidates) {
                 selection = selected
@@ -244,13 +264,14 @@ public enum LongFormPlanner {
             // R-tail keeps the final segment from becoming a pacing-visible orphan by
             // rebalancing the last boundary. Pure text decision; boundary kinds never
             // degrade and paragraph pauses are never crossed.
-            if selection.kind != .endOfText,
+            if !selection.kind.isForced,
                let rebalanced = rebalancedAgainstOrphanTail(
                    text: text,
                    start: start,
                    selection: selection,
                    candidates: scan.candidates,
-                   tokenLimit: configuration.runtimeTokenLimit
+                   tokenLimit: configuration.runtimeTokenLimit,
+                   end: nextPause?.index ?? text.endIndex
                ) {
                 selection = rebalanced
             }
@@ -289,6 +310,7 @@ public enum LongFormPlanner {
                     originalRange: originalRange,
                     spokenRange: spokenBoundRange,
                     boundary: selection.kind,
+                    pauseMilliseconds: pauseMilliseconds,
                     conservativeTokenEstimate: tokenEstimate,
                     riskKinds: Array(Set(risks.map(\.kind))).sorted { $0.rawValue < $1.rawValue },
                     codeSwitchRanges: codeSwitches
@@ -337,7 +359,8 @@ public enum LongFormPlanner {
                 boundary: draft.boundary,
                 conservativeTokenEstimate: draft.conservativeTokenEstimate,
                 runtimeTokenLimit: configuration.runtimeTokenLimit,
-                intendedPauseMilliseconds: draft.boundary.intendedPauseMilliseconds,
+                intendedPauseMilliseconds: draft.pauseMilliseconds
+                    ?? draft.boundary.intendedPauseMilliseconds,
                 effectiveSubseed: subseed,
                 lineage: configuration.lineage,
                 riskKinds: draft.riskKinds,
@@ -365,9 +388,30 @@ public enum LongFormPlanner {
         let originalRange: DigestBoundTextRange
         let spokenRange: DigestBoundTextRange
         let boundary: LongFormBoundaryKind
+        /// The script's own pause after this segment (`boundary == .pause`).
+        let pauseMilliseconds: Int?
         let conservativeTokenEstimate: Int
         let riskKinds: [SpokenTextRiskKind]
         let codeSwitchRanges: [SpokenTextCodeSwitchRange]
+    }
+
+    private struct PauseStop {
+        let index: String.Index
+        let milliseconds: Int
+    }
+
+    /// The script's pauses as positions in the spoken text, ascending.
+    private static func pauseStops(in text: String, pauses: [SpokenTextPause]) throws -> [PauseStop] {
+        try pauses.map { pause in
+            guard pause.spokenOffset > 0, pause.spokenOffset < text.utf8.count,
+                  let utf8Index = text.utf8.index(
+                      text.utf8.startIndex, offsetBy: pause.spokenOffset, limitedBy: text.utf8.endIndex
+                  ),
+                  let index = String.Index(utf8Index, within: text) else {
+                throw LongFormPlanningError.sourceMappingUnavailable
+            }
+            return PauseStop(index: index, milliseconds: pause.milliseconds)
+        }
     }
 
     private struct SegmentIdentity {
@@ -389,14 +433,16 @@ public enum LongFormPlanner {
         text: String,
         start: String.Index,
         tokenLimit: Int,
-        protectedRanges: [TextUTF8Range]
+        protectedRanges: [TextUTF8Range],
+        hardStop: String.Index? = nil
     ) throws -> ScanResult {
         var estimator = ConservativeTokenEstimator.State()
         var cursor = start
         var maximumEnd = start
         var candidates: [BoundaryCandidate] = []
+        let limit = hardStop ?? text.endIndex
 
-        while cursor < text.endIndex {
+        while cursor < limit {
             let next = text.index(after: cursor)
             let grapheme = String(text[cursor..<next])
             let nextEstimate = estimator.estimateAfterAppending(grapheme)
@@ -452,7 +498,7 @@ public enum LongFormPlanner {
         from candidates: [BoundaryCandidate]
     ) -> BoundaryCandidate? {
         for kind in LongFormBoundaryKind.allCases
-            .filter({ $0 != .endOfText })
+            .filter({ !$0.isForced })
             .sorted(by: { $0.precedence < $1.precedence }) {
             if let candidate = candidates.last(where: { $0.kind == kind }) {
                 return candidate
@@ -480,6 +526,7 @@ public enum LongFormPlanner {
                 String(draft.spokenRange.range.lowerBound),
                 String(draft.spokenRange.range.upperBound),
                 draft.boundary.rawValue,
+                String(draft.pauseMilliseconds ?? 0),
             ]
         )
         let digest = SpokenTextCanonical.digest(Data(serialization.utf8))
@@ -496,17 +543,20 @@ public enum LongFormPlanner {
     /// orphan segment, move the boundary to the same-or-better-precedence candidate
     /// that best balances the final two segments. Grapheme candidates are never used
     /// for re-selection, and the original selection stands when no candidate improves
-    /// the balance while keeping both halves under the limit.
+    /// the balance while keeping both halves under the limit. `end` is where
+    /// the text under consideration stops: the next pause marker, which cuts
+    /// a segment on its own, or the end of the text.
     private static func rebalancedAgainstOrphanTail(
         text: String,
         start: String.Index,
         selection: BoundaryCandidate,
         candidates: [BoundaryCandidate],
-        tokenLimit: Int
+        tokenLimit: Int,
+        end: String.Index
     ) -> BoundaryCandidate? {
         let tailStart = text.indexAfterWhitespace(from: selection.index)
-        guard tailStart < text.endIndex else { return nil }
-        let tailEstimate = ConservativeTokenEstimator.estimate(String(text[tailStart...]))
+        guard tailStart < end else { return nil }
+        let tailEstimate = ConservativeTokenEstimator.estimate(String(text[tailStart..<end]))
         guard tailEstimate <= tokenLimit,
               Double(tailEstimate) < minimumTailFraction * Double(tokenLimit)
         else { return nil }
@@ -521,8 +571,8 @@ public enum LongFormPlanner {
             && candidate.index < selection.index {
             let head = ConservativeTokenEstimator.estimate(String(text[start..<candidate.index]))
             let newTailStart = text.indexAfterWhitespace(from: candidate.index)
-            guard newTailStart < text.endIndex else { continue }
-            let tail = ConservativeTokenEstimator.estimate(String(text[newTailStart...]))
+            guard newTailStart < end else { continue }
+            let tail = ConservativeTokenEstimator.estimate(String(text[newTailStart..<end]))
             guard head <= tokenLimit, tail <= tokenLimit else { continue }
             let imbalance = abs(head - tail)
             if imbalance < bestImbalance {
@@ -592,11 +642,13 @@ public enum SingleTakeScriptBudget {
         }
     }
 
+    /// Pause markers (`<2s>`, GitHub #117) are not spoken, so they count for
+    /// nothing here; `requiresLongForm` routes a script that carries one.
     public static func measure(_ text: String) -> Measure {
         var characters = 0
         var eastAsian = 0
         var otherLettersAndDigits = 0
-        for character in text {
+        for character in SpokenTextPauseMarker.removingMarkers(from: text) {
             characters += 1
             if character.isEastAsianScriptCharacter {
                 eastAsian += 1
@@ -621,8 +673,16 @@ public enum SingleTakeScriptBudget {
         measure(text).exceedsSingleTake
     }
 
+    /// Whether `text` runs as a long-form project rather than one take: past
+    /// one take, or carrying a pause marker (`<2s>`, `<250ms>`; GitHub #117),
+    /// which only the long-form join can turn into silence.
+    public static func requiresLongForm(_ text: String) -> Bool {
+        exceedsSingleTake(text) || SpokenTextPauseMarker.contains(text)
+    }
+
     public static func hasSpeakableContent(_ text: String) -> Bool {
-        text.contains { $0.isEastAsianScriptCharacter || $0.isLetter || $0.isNumber }
+        SpokenTextPauseMarker.removingMarkers(from: text)
+            .contains { $0.isEastAsianScriptCharacter || $0.isLetter || $0.isNumber }
     }
 }
 

@@ -256,7 +256,7 @@ vocello generate --mode custom|design|clone --variant speed|quality \
 | `--seed` | deterministic sampling seed: the same request + seed reproduces the same take bit-for-bit |
 | `--variation` | `expressive` (official sampling) · `balanced` · `consistent`, which trade take-to-take liveliness for repeatability; without it, the app's Variation setting |
 | `--out` | output `.wav` file (any case); a folder, a trailing `/` or another extension is refused before boot, and a missing folder is created; default → `<data>/outputs/cli/<yyyyMMdd_HHmmss>_<mode>_<generation id>.wav`, unique per run |
-| `--long-form` | `auto` (default): a script longer than one take (900 characters, East Asian characters counting three) runs as a long-form project, as the apps route it · `always`: any script does · `never`: such a script is refused (`text_too_long`) |
+| `--long-form` | `auto` (default): a script longer than one take (900 characters, East Asian characters counting three), or one with a pause marker (`<2s>`, `<250ms>`: an integer then `s` or `ms`, 1 ms to 30 s, the silence written at the join), runs as a long-form project, as the apps route it · `always`: any script does · `never`: such a script is refused (`text_too_long`, or `invalid_input` for a pause marker) |
 | `--line-by-line` | one take per line, as the Mac app's line batch runs them (see below); `--out-dir <folder>` names their folder (default `<data>/outputs/cli`) |
 | `--stream` | streaming synthesis at the app's 320ms cadence; reports first-chunk latency (TTFC) + chunk count (default) |
 | `--no-stream` | accumulate the full result before decoding (old non-streaming behavior) |
@@ -297,8 +297,8 @@ real time), `realtimeSpeedup` (its inverse), `finishReason`, `mode`, `variant`, 
 effective seed as a decimal string: pass it back as `--seed`, with the same variant and variation, to
 reproduce the take), and, when `--stream`, `firstChunkMS` and `chunks`).
 
-**Long-form projects.** A script past one take is planned, before any model work, by the apps'
-long-form planner (at most 100 segments; `--plan` reports `longForm` and `segments`) and run by the
+**Long-form projects.** A script past one take, or with a pause marker, is planned, before any model work, by the apps'
+long-form planner (at most 100 segments; `--plan` reports `longForm` and `segments`; a `<2s>` marker ends a segment with a 2,000 ms `pause`) and run by the
 apps' own long-form runner: Auto resolves one language over the whole script, each segment is one
 streaming take at the app's cadence (with the seed derived from the base seed `--seed`, or a random
 one) that must pass the engine's Fast QC and the apps' audio QC, the bounded assembler joins them, the

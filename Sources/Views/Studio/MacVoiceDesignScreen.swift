@@ -172,7 +172,8 @@ struct MacVoiceDesignScreen: View {
                 onCancel: cancelGeneration,
                 onInstallModel: openSettingsForModel,
                 onPlayerDismiss: { coordinator.dismissInlinePlayer() },
-                onSaveAsVoice: saveVoiceHandler
+                onSaveAsVoice: saveVoiceHandler,
+                onOpenLongFormSheet: openLongFormSheet
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -342,11 +343,19 @@ struct MacVoiceDesignScreen: View {
     }
 
     private func cancelGeneration() {
-        MacStudioGenerationActions.cancelGeneration(
-            coordinator: coordinator,
+        MacStudioGenerationActions.cancelStudioGeneration(
+            mode: .design,
+            appModel: appModel,
             ttsEngine: ttsEngineStore,
             audioPlayer: audioPlayer
         )
+    }
+
+    /// The long-form indicator's action: the script as a project in the batch
+    /// sheet, for its segment review, Resume and per-segment Regenerate.
+    private func openLongFormSheet() {
+        guard !coordinator.isGenerating else { return }
+        presentedSheet = .batch(.design(draft: draft, initialText: draft.text, initialSegmentationMode: .longForm))
     }
 
     private func generate() {
@@ -358,7 +367,28 @@ struct MacVoiceDesignScreen: View {
             return
         }
         if let batchMode = LongTextGenerationRouter.batchMode(for: draft.text, lineByLine: lineByLine) {
-            presentedSheet = .batch(.design(draft: draft, initialText: draft.text, initialSegmentationMode: batchMode))
+            let configuration = MacBatchSheetConfiguration.design(
+                draft: draft, initialText: draft.text, initialSegmentationMode: batchMode
+            )
+            // A long-form script runs from the Studio like a single take; only
+            // a line-by-line batch opens the sheet. A designed project is not a
+            // saved-voice candidate: that needs one take.
+            if batchMode == .longForm {
+                if MacStudioGenerationActions.startLongFormProject(
+                    script: draft.text,
+                    configuration: configuration,
+                    model: model,
+                    displayVoiceName: briefDisplayName,
+                    appModel: appModel,
+                    coordinator: coordinator,
+                    ttsEngine: ttsEngineStore,
+                    audioPlayer: audioPlayer
+                ) {
+                    appModel.designSavedVoiceCandidate = nil
+                }
+            } else {
+                presentedSheet = .batch(configuration)
+            }
             return
         }
 

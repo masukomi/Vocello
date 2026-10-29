@@ -27,12 +27,16 @@ enum AudioQualityGate {
         case warning
     }
 
-    static func evaluate(url: URL, expectedPauseCount: Int = 0) -> Report {
+    /// `excludedFrameRanges` are spans of the file the verdict ignores: the
+    /// silences a script asked for (`<2s>`), which the joined output carries
+    /// on purpose and the dropout rule would otherwise reject (GitHub #117).
+    static func evaluate(url: URL, expectedPauseCount: Int = 0, excludedFrameRanges: [Range<Int>] = []) -> Report {
         do {
             return report(
                 from: try PersistedWAVAudioQCAnalyzer.evaluate(
                     url: url,
-                    expectedPauseCount: expectedPauseCount
+                    expectedPauseCount: expectedPauseCount,
+                    excludedFrameRanges: excludedFrameRanges
                 )
             )
         } catch {

@@ -177,6 +177,46 @@ final class AtomicWAVPublicationTests: XCTestCase {
         XCTAssertEqual(report.writtenOutputVerdict, .warn)
     }
 
+    /// A script pause of 2 s or more in a joined long-form output is an
+    /// unconditional dropout to the check unless its frames are excluded
+    /// (GitHub #117); the exclusion is exact, and it spans read blocks.
+    func testPersistedWAVQCSkipsExcludedFrameRanges() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vocello-persisted-excluded-qc-\(UUID().uuidString)", isDirectory: true)
+        let output = directory.appendingPathComponent("joined.wav")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // A tone, not a constant: once the pause leaves the stream, a constant
+        // block would read as a DC offset.
+        let audible = (0 ..< 5_000).map { Int16((sin(Double($0) * 2 * .pi * 220 / 24_000) * 4_000).rounded()) }
+        let pause = Array(repeating: Int16(0), count: 60_000)
+        try AtomicPCM16WAVWriter.write(
+            pcmSamples: audible + pause + audible,
+            sampleRate: 24_000,
+            outputURL: output
+        )
+
+        let rejected = try PersistedWAVAudioQCAnalyzer.evaluate(url: output)
+        XCTAssertEqual(rejected.longestSilenceMS, 2_500, accuracy: 1)
+        XCTAssertEqual(rejected.writtenOutputVerdict, .fail)
+        XCTAssertTrue(rejected.flags.contains("dropout:2500ms"), "\(rejected.flags)")
+
+        let accepted = try PersistedWAVAudioQCAnalyzer.evaluate(url: output, excludedFrameRanges: [5_000 ..< 65_000])
+        XCTAssertEqual(accepted.longestSilenceMS, 0)
+        XCTAssertEqual(accepted.writtenOutputVerdict, .pass, "\(accepted.flags)")
+        XCTAssertEqual(accepted.durationSeconds, rejected.durationSeconds, "the file's duration stays")
+
+        // Only the excluded frames leave the check: the 12,000 silent frames
+        // (500 ms) outside the span are still an interior silence, and the
+        // same exclusion given as two overlapping spans excludes nothing more.
+        let partial = try PersistedWAVAudioQCAnalyzer.evaluate(url: output, excludedFrameRanges: [5_000 ..< 53_000])
+        XCTAssertEqual(partial.longestSilenceMS, 500, accuracy: 1)
+        let overlapping = try PersistedWAVAudioQCAnalyzer.evaluate(
+            url: output, excludedFrameRanges: [30_000 ..< 53_000, 5_000 ..< 40_000]
+        )
+        XCTAssertEqual(overlapping.longestSilenceMS, 500, accuracy: 1)
+    }
+
     private func assertRIFFWAVE(_ url: URL) throws {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         XCTAssertGreaterThanOrEqual(data.count, 12)

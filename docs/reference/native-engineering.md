@@ -119,8 +119,11 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   `MacStudioGenerationActions` starts each take from the view's immutable plan and cancels through the
   engine barrier (both on `MacStudioSingleTakeRunner`); no view starts or holds a generation task.
   Line batch loops the same executor through `MacLineBatchRunner`; long-form runs the iOS
-  `IOSLongFormCoordinator` with `MacStudioLongFormPlatformHooks`; both are owned by `MacAppModel` and
-  the batch sheet (`MacBatchGenerationSheet`) only projects their state.
+  `IOSLongFormCoordinator` with `MacStudioLongFormPlatformHooks`; both are owned by `MacAppModel`.
+  A Studio screen starts a long-form script through
+  `MacStudioGenerationActions.startLongFormProject` (under the mode's coordinator, like a take)
+  and cancels it through `cancelStudioGeneration`; the batch sheet (`MacBatchGenerationSheet`)
+  starts the line batch and otherwise only projects their state.
 - **Requests are built by `MacStudioGenerationRequestFactory`** so language, identity, seed, variation
   and prompt are testable before the engine call. Reference language is conditioning metadata only:
   Clone Auto follows the target script, an explicit Studio language wins.

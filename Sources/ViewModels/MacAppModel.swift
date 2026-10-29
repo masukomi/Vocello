@@ -58,7 +58,10 @@ final class MacAppModel {
     /// finished project keeps its resume and regenerate affordances while the
     /// sheet is closed.
     let lineBatch = MacLineBatchRunner()
-    let longForm = IOSLongFormCoordinator(hooks: MacStudioLongFormPlatformHooks())
+    /// The long-form hooks are kept so a start can title the project's cards
+    /// after the voice (`projectTitle`).
+    let longFormHooks = MacStudioLongFormPlatformHooks()
+    let longForm: IOSLongFormCoordinator
 
     func coordinator(for mode: GenerationMode) -> StudioGenerationCoordinator {
         switch mode {
@@ -68,9 +71,11 @@ final class MacAppModel {
         }
     }
 
-    /// A line batch or long-form project is running. Its sheet is presented by
-    /// its mode's Studio screen, so leaving that screen would dismiss the sheet
-    /// and cancel the run: the shell refuses navigation meanwhile (A14-05).
+    /// A line batch or long-form project is running. The line batch's sheet is
+    /// presented by its mode's Studio screen, so leaving that screen would
+    /// dismiss the sheet and cancel the run; a long-form project started from
+    /// the Studio has no sheet but holds the Studio the same way (its Stop is
+    /// in the dock): the shell refuses navigation meanwhile (A14-05).
     var isBatchWorkActive: Bool {
         lineBatch.isProcessing || longForm.isProcessing
     }
@@ -88,6 +93,7 @@ final class MacAppModel {
 
     init(defaults: UserDefaults = AppDefaults.store) {
         self.defaults = defaults
+        longForm = IOSLongFormCoordinator(hooks: longFormHooks)
         let restored = Self.restoredSelection(from: defaults)
         selectedItem = restored
         lastStudioItem = restored.generationMode == nil ? .customVoice : restored

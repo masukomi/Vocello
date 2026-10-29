@@ -235,7 +235,8 @@ struct MacVoiceCloningScreen: View {
                 onGenerate: generate,
                 onCancel: cancelGeneration,
                 onInstallModel: openSettingsForModel,
-                onPlayerDismiss: { coordinator.dismissInlinePlayer() }
+                onPlayerDismiss: { coordinator.dismissInlinePlayer() },
+                onOpenLongFormSheet: openLongFormSheet
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -976,11 +977,21 @@ struct MacVoiceCloningScreen: View {
     }
 
     private func cancelGeneration() {
-        MacStudioGenerationActions.cancelGeneration(
-            coordinator: coordinator,
+        MacStudioGenerationActions.cancelStudioGeneration(
+            mode: .clone,
+            appModel: appModel,
             ttsEngine: ttsEngineStore,
             audioPlayer: audioPlayer
         )
+    }
+
+    /// The long-form indicator's action: the script as a project in the batch
+    /// sheet, for its segment review, Resume and per-segment Regenerate.
+    private func openLongFormSheet() {
+        guard !coordinator.isGenerating else { return }
+        presentedSheet = .batch(.clone(
+            draft: draft, voice: selectedVoice?.name, initialText: draft.text, initialSegmentationMode: .longForm
+        ))
     }
 
     private func generate() {
@@ -1008,15 +1019,31 @@ struct MacVoiceCloningScreen: View {
             coordinator.rejectStart(MacInterfaceText.cloningReferenceRequired)
             return
         }
-        if let batchMode = LongTextGenerationRouter.batchMode(for: currentDraft.text, lineByLine: lineByLine) {
-            presentedSheet = .batch(.clone(
-                draft: currentDraft, voice: selectedVoice?.name, initialText: currentDraft.text, initialSegmentationMode: batchMode
-            ))
+        let text = currentDraft.text
+        let voiceName = selectedVoice?.name ?? URL(fileURLWithPath: refPath).deletingPathExtension().lastPathComponent
+        if let batchMode = LongTextGenerationRouter.batchMode(for: text, lineByLine: lineByLine) {
+            let configuration = MacBatchSheetConfiguration.clone(
+                draft: currentDraft, voice: selectedVoice?.name, initialText: text, initialSegmentationMode: batchMode
+            )
+            // A long-form script runs from the Studio like a single take; only
+            // a line-by-line batch opens the sheet.
+            if batchMode == .longForm {
+                MacStudioGenerationActions.startLongFormProject(
+                    script: text,
+                    configuration: configuration,
+                    model: model,
+                    displayVoiceName: voiceName,
+                    appModel: appModel,
+                    coordinator: coordinator,
+                    ttsEngine: ttsEngineStore,
+                    audioPlayer: audioPlayer
+                )
+            } else {
+                presentedSheet = .batch(configuration)
+            }
             return
         }
 
-        let text = currentDraft.text
-        let voiceName = selectedVoice?.name ?? URL(fileURLWithPath: refPath).deletingPathExtension().lastPathComponent
         guard let request = MacStudioGenerationRequestFactory.voiceClone(
             modelID: model.id,
             text: text,

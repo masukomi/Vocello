@@ -252,12 +252,18 @@ the file that failed; a stale card cannot display or control another clip's fail
 
 Generate automatically selects long-form above the shared 900-character threshold (a Han, kana
 or Hangul character counts three, `SingleTakeScriptBudget`) and for any script with a pause
-marker (`<2s>`, `<250ms>`; `docs/reference/long-form-generation.md`). The
+marker (`<2s>`, `<250ms>`; `docs/reference/long-form-generation.md`), and since 2026-10-29 runs
+that project in the Studio itself, as a single take runs: the dock shows the live card, then one
+joined clip titled after the voice, and History gets one project row with its segments under the
+disclosure; Cancel stops the project, and a joined output that fails its check shows the failure
+with Retry. The
 line-by-line toggle overrides both single-take and long-form routing in all three Studio modes;
 a line with a pause marker then runs as a long-form project of its own, and its joined clip is
 the line's clip.
-Switching it off restores automatic routing. The batch sheet receives the current script and
-selected segmentation, with its existing review, Generate all, cancel and recovery actions.
+Switching it off restores automatic routing. Generate opens the batch sheet only for the
+line-by-line toggle; the Long-form caption above the script (`textInput_longFormIndicator`) is a
+button that opens it on the script as a project, with its existing review, Generate all, cancel
+and recovery actions, Resume and per-segment Regenerate.
 
 | Element | Identifier |
 |---|---|

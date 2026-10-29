@@ -810,11 +810,18 @@ final class IOSLongFormProjectRunner {
         self.services = services
     }
 
-    private func evaluateQC(path: String, expectedPauseCount: Int) async -> AudioQualityGate.Report {
+    /// `excludedFrameRanges`: the joined output's script pauses (`<2s>`), which
+    /// its check skips; a segment take has none.
+    private func evaluateQC(
+        path: String,
+        expectedPauseCount: Int,
+        excludedFrameRanges: [Range<Int>] = []
+    ) async -> AudioQualityGate.Report {
         await Task.detached(priority: .utility) { @concurrent in
             AudioQualityGate.evaluate(
                 url: URL(fileURLWithPath: path),
-                expectedPauseCount: expectedPauseCount
+                expectedPauseCount: expectedPauseCount,
+                excludedFrameRanges: excludedFrameRanges
             )
         }.value
     }
@@ -1036,7 +1043,8 @@ final class IOSLongFormProjectRunner {
             candidateJoinedURL = joined.outputURL
             let joinedReport = await evaluateQC(
                 path: joined.outputURL.path,
-                expectedPauseCount: request.joinedOutputPauseBudget
+                expectedPauseCount: request.joinedOutputPauseBudget,
+                excludedFrameRanges: joined.evidence.scriptPauseOutputFrameRanges
             )
             guard joinedReport.passed else {
                 return .failed(segments: segments, message: hooks.presentation.joinedQCRejected)
@@ -1263,7 +1271,8 @@ final class IOSLongFormProjectRunner {
             candidateAudioURLs.append(joined.outputURL)
             let joinedReport = await evaluateQC(
                 path: joined.outputURL.path,
-                expectedPauseCount: request.joinedOutputPauseBudget
+                expectedPauseCount: request.joinedOutputPauseBudget,
+                excludedFrameRanges: joined.evidence.scriptPauseOutputFrameRanges
             )
             guard joinedReport.passed else {
                 onSegmentsUpdated(priorSegments)

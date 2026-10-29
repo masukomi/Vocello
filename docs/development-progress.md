@@ -39,6 +39,9 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
   SwiftLint is clean (Metal Toolchain and the pinned tools installed on October 29); the iOS
   compile waits on the iOS platform component. BKL-49 stays on this personal copy and is not
   pushed (maintainer, October 29), so the freeze rule's rejection of its subject stands unresolved.
+  Its follow-up commit fixes what the first Mac runs found: the joined check rejected every
+  `<2s>` pause as a dropout (the script's pauses are now excluded from it), and the Mac Studio
+  runs a long-form script in place as one joined clip instead of opening the batch sheet.
 - **Decisions waiting:** RF-12 and RF-35 passed their October 27 due dates. RF-12's last row (the
   owned export in Airplane Mode) waits on RF-02, and RF-35 on a download completing over cellular.
   Each needs a recorded decision: move the date, cut the row or close the item.

@@ -2945,6 +2945,15 @@ struct StreamingExecutionContext: Sendable {
     ///   - seamFrameOffsets: frame offsets in the written file where one
     ///     streamed chunk ends and the next begins, for the observational seam
     ///     measure (AQ-04); empty for a bare persisted file.
+    ///   - excludedFrameRanges: spans of the file the verdict never reads: the
+    ///     silences a long-form script asked for (`<2s>`, GitHub #117), which
+    ///     the joined output carries on purpose and the dropout rule would
+    ///     otherwise fail. Their frames are cut out of the stream the limiter
+    ///     measures, so the speech on either side meets as it would at an
+    ///     ordinary seam; the observational signal block still reads the whole
+    ///     file, and `durationSeconds` stays the file's. Silence positions in
+    ///     the report are therefore offsets into the stream with the spans
+    ///     removed. Empty for every single take.
     static func makePersistedWAVAudioQCReport(
         at url: URL,
         preWriteMetrics: PCM16StreamLimiter.Metrics? = nil,
@@ -2954,8 +2963,12 @@ struct StreamingExecutionContext: Sendable {
         expectedChannelCount: Int? = nil,
         expectedFrameCount: Int? = nil,
         speakingRateText: String? = nil,
-        seamFrameOffsets: [Int] = []
+        seamFrameOffsets: [Int] = [],
+        excludedFrameRanges: [Range<Int>] = []
     ) throws -> AudioQCReport {
+        let excludedSpans = excludedFrameRanges
+            .filter { !$0.isEmpty }
+            .sorted { $0.lowerBound < $1.lowerBound }
         let file = try AVAudioFile(forReading: url)
         let frameCount = Int(file.length)
         guard frameCount > 0, file.processingFormat.sampleRate > 0 else {
@@ -3016,7 +3029,10 @@ struct StreamingExecutionContext: Sendable {
                 )
             }
             discardedPCM.removeAll(keepingCapacity: true)
-            persistedLimiter.append(persistedSamples, into: &discardedPCM)
+            persistedLimiter.append(
+                Self.droppingExcludedFrames(persistedSamples, blockStart: observedFrameCount, excludedSpans: excludedSpans),
+                into: &discardedPCM
+            )
             signalObserver.append(persistedSamples)
             observedFrameCount += count
         }
@@ -3046,6 +3062,29 @@ struct StreamingExecutionContext: Sendable {
             speakingRateText: speakingRateText,
             signal: signalObserver.finish()
         )
+    }
+
+    /// `block` read from absolute frame `blockStart`, with every frame inside
+    /// one of `excludedSpans` (sorted by start, possibly overlapping) left out.
+    static func droppingExcludedFrames(
+        _ block: [Float],
+        blockStart: Int,
+        excludedSpans: [Range<Int>]
+    ) -> [Float] {
+        guard !excludedSpans.isEmpty else { return block }
+        let blockEnd = blockStart + block.count
+        var kept: [Float] = []
+        kept.reserveCapacity(block.count)
+        var cursor = 0
+        for span in excludedSpans where span.upperBound > blockStart && span.lowerBound < blockEnd {
+            let lower = max(span.lowerBound - blockStart, cursor)
+            let upper = min(span.upperBound - blockStart, block.count)
+            guard lower < upper else { continue }
+            kept.append(contentsOf: block[cursor ..< lower])
+            cursor = upper
+        }
+        kept.append(contentsOf: block[cursor ..< block.count])
+        return kept
     }
 
     /// The report thresholds of Fast QC v8 (Stage 0). Swift owns them;
@@ -3584,15 +3623,19 @@ extension GenerationEngineIntrospection {
 /// deterministic tests. Generation passes its pre-limiter metrics internally so
 /// the same report also retains upstream instability evidence.
 public enum PersistedWAVAudioQCAnalyzer {
+    /// `excludedFrameRanges` are the file's declared silences, which the
+    /// verdict skips (`makePersistedWAVAudioQCReport`).
     public static func evaluate(
         url: URL,
         expectedPauseCount: Int = 0,
-        seamFrameOffsets: [Int] = []
+        seamFrameOffsets: [Int] = [],
+        excludedFrameRanges: [Range<Int>] = []
     ) throws -> AudioQCReport {
         try StreamingExecutionContext.makePersistedWAVAudioQCReport(
             at: url,
             expectedPauseCount: expectedPauseCount,
-            seamFrameOffsets: seamFrameOffsets
+            seamFrameOffsets: seamFrameOffsets,
+            excludedFrameRanges: excludedFrameRanges
         )
     }
 

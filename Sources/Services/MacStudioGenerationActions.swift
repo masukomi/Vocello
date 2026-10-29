@@ -53,6 +53,90 @@ enum MacStudioGenerationActions {
         )
     }
 
+    /// Starts a script that needs several takes (over the single-take budget,
+    /// or with a `<2s>` pause marker) as a long-form project from the Studio
+    /// itself, under the mode's coordinator like a single take: the dock shows
+    /// the live card while the takes stream, then the joined clip, and History
+    /// gets one project row (GitHub #117). Retry generates the whole script
+    /// again; the batch sheet, opened from the Long-form indicator above the
+    /// script, keeps the project's segment review, Resume and per-segment
+    /// Regenerate. `configuration` is the sheet's own conditioning for the
+    /// mode, so the two paths cannot drift. Returns `false` when the start was
+    /// refused, with the reason on the coordinator.
+    @discardableResult
+    static func startLongFormProject(
+        script: String,
+        configuration: MacBatchSheetConfiguration,
+        model: TTSModel,
+        displayVoiceName: String,
+        appModel: MacAppModel,
+        coordinator: StudioGenerationCoordinator,
+        ttsEngine: TTSEngineStore,
+        audioPlayer: AudioPlayerViewModel
+    ) -> Bool {
+        guard !appModel.longForm.isProcessing, !appModel.lineBatch.isProcessing else {
+            coordinator.rejectStart(MacInterfaceText.batchBusy)
+            return false
+        }
+        let plan: LongFormPlan
+        do {
+            plan = try IOSLongFormCoordinator.plan(originalText: script, baseSeed: configuration.pinnedSeed)
+        } catch {
+            coordinator.rejectStart(MacInterfaceText.batchPlanningFailed(error.localizedDescription))
+            return false
+        }
+        guard !plan.segments.isEmpty else { return false }
+        guard plan.segments.count <= IOSLongFormCoordinator.maxSegments else {
+            coordinator.rejectStart(
+                MacInterfaceText.batchTooLarge(String(plan.segments.count), String(IOSLongFormCoordinator.maxSegments))
+            )
+            return false
+        }
+        appModel.longFormHooks.projectTitle = displayVoiceName
+        appModel.longForm.start(
+            request: IOSLongFormProjectRequest(
+                mode: configuration.mode,
+                model: model,
+                plan: plan,
+                voice: configuration.voice,
+                emotion: configuration.emotion,
+                deliveryInstructionCellID: configuration.deliveryInstructionCellID,
+                languageHint: configuration.language.rawValue,
+                voiceDescription: configuration.voiceDescription,
+                refAudio: configuration.refAudio,
+                refText: configuration.refText,
+                preparedVoiceID: configuration.preparedVoiceID
+            ),
+            ttsEngine: ttsEngine,
+            audioPlayer: audioPlayer,
+            studioCoordinator: coordinator
+        )
+        // The coordinator refuses silently when the engine is busy or the
+        // attempt authority declines; the sheet reads the same state.
+        guard appModel.longForm.isProcessing, appModel.longForm.lastMode == configuration.mode else {
+            coordinator.rejectStart(MacInterfaceText.batchBusy)
+            return false
+        }
+        return true
+    }
+
+    /// The Studio's Cancel for `mode`: the long-form project running from the
+    /// Studio cancels through its own coordinator (as its sheet's Cancel does),
+    /// anything else through the single-take runner.
+    static func cancelStudioGeneration(
+        mode: GenerationMode,
+        appModel: MacAppModel,
+        ttsEngine: TTSEngineStore,
+        audioPlayer: AudioPlayerViewModel
+    ) {
+        let coordinator = appModel.coordinator(for: mode)
+        if appModel.longForm.isProcessing, appModel.longForm.lastMode == mode {
+            appModel.longForm.cancel(ttsEngine: ttsEngine, audioPlayer: audioPlayer, studioCoordinator: coordinator)
+            return
+        }
+        cancelGeneration(coordinator: coordinator, ttsEngine: ttsEngine, audioPlayer: audioPlayer)
+    }
+
     /// Stop (⌘.) while a take runs (MAC-23): the line batch and the long-form
     /// project cancel through their own runners, as their sheet's Cancel does,
     /// and a single take through its mode's coordinator, as the Studio's Cancel

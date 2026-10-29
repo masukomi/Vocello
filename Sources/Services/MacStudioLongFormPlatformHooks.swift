@@ -11,6 +11,13 @@ import QwenVoiceCore
 final class MacStudioLongFormPlatformHooks: IOSLongFormPlatformHooks {
     init() {}
 
+    /// The voice name of the project started from the Studio, set by the start
+    /// path before the project begins: its live and joined cards then carry
+    /// the same title a single take of that voice would, so a script that runs
+    /// as several takes looks like one (GitHub #117). Nil titles the cards as
+    /// the batch sheet always has.
+    var projectTitle: String?
+
     var presentation: VocelloPresentationText {
         VocelloPresentationText(localization: MacInterfaceLanguage.current)
     }
@@ -24,12 +31,12 @@ final class MacStudioLongFormPlatformHooks: IOSLongFormPlatformHooks {
     }
 
     func segmentTitle(index: Int, total: Int) -> String {
-        MacInterfaceText.batchSegmentTitle(String(index + 1), String(total))
+        projectTitle ?? MacInterfaceText.batchSegmentTitle(String(index + 1), String(total))
     }
 
     var longFormModeLabel: String { MacInterfaceText.batchLongFormMode }
 
-    var longFormProjectTitle: String { MacInterfaceText.batchLongFormProject }
+    var longFormProjectTitle: String { projectTitle ?? MacInterfaceText.batchLongFormProject }
 
     func segmentTelemetryFinalized(generationID: UUID, publishedAudioURL: URL?) {
         GenerationTelemetryMerger.scheduleMerge(generationID: generationID)

@@ -117,6 +117,11 @@ struct MacStudioCanvas<SetupChips: View, Footer: View>: View {
     let onInstallModel: () -> Void
     let onPlayerDismiss: () -> Void
     let onSaveAsVoice: (() -> Void)?
+    /// Opens the batch sheet on the script as a long-form project: the way to
+    /// its segment review, Resume and per-segment Regenerate now that Generate
+    /// runs the project in place (GitHub #117). The long-form indicator is the
+    /// button when this is set.
+    let onOpenLongFormSheet: (() -> Void)?
 
     @State private var isScriptFocused = false
     /// Clear empties the script through the editor as an undoable edit (MAC-24).
@@ -142,7 +147,8 @@ struct MacStudioCanvas<SetupChips: View, Footer: View>: View {
         onCancel: @escaping () -> Void,
         onInstallModel: @escaping () -> Void,
         onPlayerDismiss: @escaping () -> Void,
-        onSaveAsVoice: (() -> Void)? = nil
+        onSaveAsVoice: (() -> Void)? = nil,
+        onOpenLongFormSheet: (() -> Void)? = nil
     ) {
         self.mode = mode
         self.accessibilityPrefix = accessibilityPrefix
@@ -164,6 +170,7 @@ struct MacStudioCanvas<SetupChips: View, Footer: View>: View {
         self.onInstallModel = onInstallModel
         self.onPlayerDismiss = onPlayerDismiss
         self.onSaveAsVoice = onSaveAsVoice
+        self.onOpenLongFormSheet = onOpenLongFormSheet
     }
 
     var body: some View {
@@ -344,14 +351,25 @@ struct MacStudioCanvas<SetupChips: View, Footer: View>: View {
     @ViewBuilder
     private var generationModeIndicator: some View {
         if let batchMode = LongTextGenerationRouter.batchMode(for: script, lineByLine: lineByLine) {
-            Label(
+            let label = Label(
                 batchMode == .longForm ? MacInterfaceText.batchLongFormMode : MacInterfaceText.batchLineByLine,
                 systemImage: batchMode == .longForm ? "text.alignleft" : "list.bullet.rectangle"
             )
             .macType(.captionEmphasis)
             .foregroundStyle(tint)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("textInput_longFormIndicator")
+            if batchMode == .longForm, let onOpenLongFormSheet {
+                // The same caption, as the button to the project's sheet.
+                Button(action: onOpenLongFormSheet) { label }
+                    .buttonStyle(.plain)
+                    .disabled(!canRunBatch || !modelInstalled)
+                    .help(MacInterfaceText.batchTitle)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("textInput_longFormIndicator")
+            } else {
+                label
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("textInput_longFormIndicator")
+            }
         }
     }
 

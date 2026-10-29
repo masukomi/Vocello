@@ -324,7 +324,7 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
         }
     }
 
-    private func makeFixture() throws -> Fixture {
+    private func makeFixture(script: String = IOSLongFormProjectRunnerTests.script) throws -> Fixture {
         let created = FileManager.default.temporaryDirectory
             .appendingPathComponent("IOSLongFormProjectRunner-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: created, withIntermediateDirectories: true)
@@ -352,7 +352,7 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
         )
 
         let plan = try LongFormPlanner.plan(
-            spokenTextPlan: try SpokenTextPlanner.plan(originalText: Self.script),
+            spokenTextPlan: try SpokenTextPlanner.plan(originalText: script),
             configuration: LongFormPlanningConfiguration(runtimeTokenLimit: 12, baseSeed: 19)
         )
         let request = IOSLongFormProjectRequest(
@@ -524,6 +524,34 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
         XCTAssertEqual(coordinator.progress, IOSLongFormProgressSnapshot())
         XCTAssertFalse(f.store.hasActiveGeneration)
         XCTAssertFalse(f.store.hasSustainedPerformanceActivity, "The run released its fixed-refresh hold")
+    }
+
+    /// A `<2s>` script pause is written into the joined output as two seconds
+    /// of silence, which the joined check would otherwise reject as a dropout
+    /// (GitHub #117): the runner hands the assembler's pause frames to the
+    /// check, and the project completes.
+    func testAScriptPauseIsNotADropoutInTheJoinedOutput() async throws {
+        let f = try makeFixture(script: "Gulls circled the pier. <2s>Rain fell on the harbor. Lamps lit the long quay.")
+        XCTAssertEqual(f.request.lines, ["Gulls circled the pier.", "Rain fell on the harbor.", "Lamps lit the long quay."])
+        XCTAssertEqual(f.plan.segments.map(\.evidence.boundary), [.pause, .sentence, .endOfText])
+
+        let outcome = try await runProject(f)
+
+        guard case .completed(_, let joinedAudioPath, let duration) = outcome else {
+            return XCTFail("Expected a completed project, got \(outcome)")
+        }
+        let candidate = try XCTUnwrap(f.services.acceptanceCandidates.last)
+        let assembly = try XCTUnwrap(candidate.manifest.assembly)
+        XCTAssertEqual(assembly.scriptPauseOutputFrameRanges.map(\.count), [48_000])
+        XCTAssertGreaterThan(duration, 3.4, "three half-second takes, a two-second pause and a boundary pause")
+        // Read back the way the runner's check did, the pause is a dropout only
+        // when its frames are counted.
+        let counted = try PersistedWAVAudioQCAnalyzer.evaluate(
+            url: URL(fileURLWithPath: joinedAudioPath), expectedPauseCount: f.request.joinedOutputPauseBudget
+        )
+        XCTAssertEqual(counted.durationSeconds, Double(assembly.outputFrameCount) / 24_000, accuracy: 0.001)
+        XCTAssertEqual(counted.verdict, .fail)
+        XCTAssertTrue(counted.flags.contains { $0.hasPrefix("dropout:2") }, "\(counted.flags)")
     }
 
     // MARK: - Cancellation and resume

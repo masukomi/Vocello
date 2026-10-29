@@ -265,6 +265,44 @@ final class LongFormAssemblyTests: XCTestCase {
         XCTAssertEqual(evidence.segments[0].boundary, .pause)
         XCTAssertEqual(evidence.segments[0].insertedPauseOutputRange.count, 48_000)
         XCTAssertEqual(evidence.outputFrameCount, 200 + 48_000)
+        // The joined check skips exactly the script's pause, so a 2 s pause is
+        // not the dropout it would otherwise be (GitHub #117).
+        XCTAssertEqual(evidence.scriptPauseOutputFrameRanges, [100 ..< 48_100])
+    }
+
+    @concurrent func testOnlyScriptPausesAreExcludedFromTheJoinedCheck() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let segments = try (1...3).map {
+            try fixture.makeSegment(index: $0, audibleFrames: 500, edgeSilence: 0)
+        }
+        let evidence = try await BoundedLongFormAssembler.assemble(
+            segments: [
+                LongFormAssemblySegmentSource(
+                    segmentID: segments[0].segmentID, audioURL: segments[0].audioURL, boundary: .sentence
+                ),
+                LongFormAssemblySegmentSource(
+                    segmentID: segments[1].segmentID, audioURL: segments[1].audioURL,
+                    boundary: .pause, intendedPauseMilliseconds: 250
+                ),
+                LongFormAssemblySegmentSource(
+                    segmentID: segments[2].segmentID, audioURL: segments[2].audioURL, boundary: .endOfText
+                ),
+            ],
+            outputURL: fixture.directory.appendingPathComponent("joined.wav"),
+            configuration: fixture.configuration
+        )
+
+        // The sentence boundary's own pause stays in the check (the plan's
+        // pause budget counts it); only the marker's 250 ms (6,000 frames) leaves.
+        let sentencePause = evidence.segments[0].insertedPauseOutputRange
+        XCTAssertGreaterThan(sentencePause.count, 0)
+        let markerPause = evidence.segments[1].insertedPauseOutputRange
+        XCTAssertEqual(markerPause.count, 6_000)
+        XCTAssertEqual(
+            evidence.scriptPauseOutputFrameRanges,
+            [Int(markerPause.lowerBound) ..< Int(markerPause.upperBound)]
+        )
     }
 
     @concurrent func testHundredSegmentsRetainFixedWorkingSetProxy() async throws {

@@ -171,6 +171,20 @@ public struct LongFormAssemblyEvidence: Codable, Equatable, Sendable {
         maximumSegmentBoundaryJump > Self.advisoryMaximumSegmentBoundaryJump
     }
 
+    /// The output frames of the silences the script asked for (`<2s>`,
+    /// GitHub #117): each `.pause` boundary's inserted pause. The joined
+    /// output's Fast QC skips them, since a pause of 2 s or more is otherwise
+    /// an unconditional dropout; the boundary pauses the assembler adds on its
+    /// own stay in the check, counted by the plan's pause budget.
+    public var scriptPauseOutputFrameRanges: [Range<Int>] {
+        segments.compactMap { segment in
+            guard segment.boundary == .pause,
+                  segment.insertedPauseOutputRange.upperBound > segment.insertedPauseOutputRange.lowerBound
+            else { return nil }
+            return Int(segment.insertedPauseOutputRange.lowerBound) ..< Int(segment.insertedPauseOutputRange.upperBound)
+        }
+    }
+
     static func advisoryWarnings(maximumSegmentBoundaryJump: Int) -> [String]? {
         maximumSegmentBoundaryJump > advisoryMaximumSegmentBoundaryJump
             ? ["boundary_jump:\(maximumSegmentBoundaryJump)"]

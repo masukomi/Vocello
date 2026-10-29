@@ -707,8 +707,10 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
         prepare(mode: .custom)
         replaceScript(with: script)
 
-        // Long scripts route the visible Generate action to the long-form sheet.
-        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: generationAction, timeout: 30))
+        // Generate runs a long script in place since 2026-10-29 (GitHub #117);
+        // the Long-form indicator above the script is the button to the
+        // project's sheet, whose Generate all starts it there.
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: element("textInput_longFormIndicator"), timeout: 30))
         let generateAll = button("batch_generateAllButton")
         XCTAssertTrue(VocelloUIWait.exists(generateAll, timeout: 30))
         let projectStartedAt = Date()

@@ -22,7 +22,15 @@ iOS since 2026-07-24 — and what remains open. Source and `config/runtime-refac
 passes 900 (`SingleTakeScriptBudget`, untrimmed): each Han, kana or Hangul character counts three,
 every other character one, so English keeps its 900-character take and Chinese or Japanese stops
 near 300 characters, inside the 2,048-token cap (U01), or when it carries a pause marker. The iOS
-Studio, the Mac line batch's per-line check and `vocello generate` use the same predicate:
+Studio, the Mac line batch's per-line check and `vocello generate` use the same predicate. Since
+2026-10-29 the Mac Studio screens run such a script in place, like a single take
+(`MacStudioGenerationActions.startLongFormProject`: the dock's live card while the takes stream,
+then the joined clip, titled after the voice; the Studio's Cancel stops the project through its
+coordinator), so Generate opens the batch sheet only for the line-by-line toggle. A joined output
+that fails its check shows the failure in the Studio with Retry, which generates the whole script
+again; the Long-form caption above the script (`textInput_longFormIndicator`) is the button that
+opens the sheet on the script as a project, for its segment review, Resume and per-segment
+Regenerate, and the Mac smoke journey starts its project there:
 
 **Pause markers (GitHub #117, since 2026-10-29).** A script may ask for silence in its own text:
 `<2s>`, `<250ms>` — an integer, then `s` or `ms`, inside angle brackets with no spaces, in either
@@ -32,7 +40,13 @@ text and records the pause at its position (adjacent markers add up); `LongFormP
 segment there whatever the token budget (`LongFormBoundaryKind.pause`, planner v3) with the
 marker's pause as the segment's `intendedPauseMilliseconds`, which replaces the boundary's default
 pause rather than adding to it; `BoundedLongFormAssembler` writes exactly that much silence at the
-join. Because only the join can insert silence, a script with a marker is a long-form project on
+join. The joined output's Fast QC skips exactly those frames
+(`LongFormAssemblyEvidence.scriptPauseOutputFrameRanges`, the analyzer's `excludedFrameRanges`):
+a silence of 2 s or more is otherwise an unconditional dropout, so before 2026-10-29 every join
+with a `<2s>` marker failed its check. The frames leave the stream the check measures, so the
+speech on either side meets as at an ordinary seam; the assembler's own boundary pauses stay in
+the check under the plan's pause budget, and a single take excludes nothing. Because only the join
+can insert silence, a script with a marker is a long-form project on
 every host whatever its length (`SingleTakeScriptBudget.requiresLongForm`), and `vocello generate
 --long-form never` refuses it. A pause is 1 ms to 30 s: a marker outside that range, or a run of
 adjacent markers that adds up past it, fails planning with the message the apps show for a
@@ -53,8 +67,9 @@ take planned before it is not reproduced by the same seed.
    CJK-aware boundary precedence, a delivery-validated 300-unit runtime token ceiling per segment,
    and per-segment stable IDs with deterministic sub-seeds derived from the base seed.
 2. **Sequential streaming execution.** The shared `IOSLongFormProjectRunner`
-   (`Sources/iOS/Studio/IOSLongFormProject.swift`, driven on the desktop by the batch sheet through
-   `IOSLongFormCoordinator` with `MacStudioLongFormPlatformHooks`) runs one ordinary streaming take
+   (`Sources/iOS/Studio/IOSLongFormProject.swift`, driven on the desktop by the Studio screens and
+   the batch sheet through `IOSLongFormCoordinator` with `MacStudioLongFormPlatformHooks`) runs one
+   ordinary streaming take
    per planned segment — the same shipping path as a single take, with mandatory per-segment engine
    Fast QC, standard streaming telemetry, app-layer timeline rows, and live segment preview
    (auto-play-gated; the request-local `suppressStreamingPreview` flag remains available for silent
@@ -63,7 +78,8 @@ take planned before it is not reproduced by the same seed.
    `batch` command loops single takes and owns per-item result accounting).
 3. **Bounded assembly.** `BoundedLongFormAssembler` joins the persisted PCM16 segment WAVs in fixed
    blocks (bounded gain, edge trim/fade over verified non-speech, declared pauses, atomic publish)
-   and the joined output passes its own duration-aware Fast QC with the plan's pause budget.
+   and the joined output passes its own duration-aware Fast QC with the plan's pause budget, the
+   script's own pauses excluded.
 4. **Manifest v4.** `LongFormManifestV4` records plan + execution + assembly + replacement
    evidence and validates fail-closed. Schema-v3 documents remain readable only as a limited
    legacy summary; missing plan identity is never fabricated.

@@ -522,6 +522,7 @@ struct MacBatchGenerationSheet: View {
             validationMessage = error
             return
         }
+        appModel.longFormHooks.projectTitle = displayVoiceName
         longForm.start(
             request: IOSLongFormProjectRequest(
                 mode: mode,

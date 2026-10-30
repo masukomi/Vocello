@@ -28,6 +28,8 @@ struct MacVoiceDesignScreen: View {
     @State private var lineByLine = false
     @State private var detectedPromptLanguage: Qwen3SupportedLanguage = .auto
     @State private var presentedSheet: VoiceDesignPresentedSheet?
+    /// Retry's discard of the retained project is under way; a second click waits.
+    @State private var isDiscardingRetainedProject = false
     private var promptContentLanguage: Qwen3SupportedLanguage {
         StudioPromptContent.language(
             selected: draft.selectedLanguage,
@@ -173,7 +175,9 @@ struct MacVoiceDesignScreen: View {
                 onInstallModel: openSettingsForModel,
                 onPlayerDismiss: { coordinator.dismissInlinePlayer() },
                 onSaveAsVoice: saveVoiceHandler,
-                onOpenLongFormSheet: openLongFormSheet
+                onOpenLongFormSheet: openLongFormSheet,
+                onRetry: retryAction,
+                onEditSegments: editSegmentsAction
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -356,6 +360,53 @@ struct MacVoiceDesignScreen: View {
     private func openLongFormSheet() {
         guard !coordinator.isGenerating else { return }
         presentedSheet = .batch(.design(draft: draft, initialText: draft.text, initialSegmentationMode: .longForm))
+    }
+
+    /// The retained long-form project when the dock shows it (its joined clip
+    /// as the completed output, or its failure as the error): the one Retry
+    /// discards and Edit opens. A later single take hides it.
+    private var shownRetainedProject: RetainedLongFormProject? {
+        guard appModel.longForm.lastMode == .design, let retained = appModel.longForm.retainedProject,
+              retained.isShown(
+                  completedAudioPath: coordinator.lastCompletedOutput?.audioURL.path,
+                  errorMessage: coordinator.errorMessage
+              )
+        else { return nil }
+        return retained
+    }
+
+    /// The card's and the error bar's Edit: the shown project in the sheet,
+    /// with per-segment Regenerate.
+    private var editSegmentsAction: (() -> Void)? {
+        guard shownRetainedProject != nil, appModel.longForm.canRegenerateSegments else { return nil }
+        return {
+            presentedSheet = .batch(.design(draft: draft, initialText: "", initialSegmentationMode: .longForm))
+        }
+    }
+
+    /// Retry on the shown project: its files and rows go before the script
+    /// runs again (GitHub #117); on any other output Retry is Generate.
+    private var retryAction: (() -> Void)? {
+        guard shownRetainedProject != nil else { return nil }
+        return { retryGeneration() }
+    }
+
+    private func retryGeneration() {
+        guard canGenerate, !isDiscardingRetainedProject else { return }
+        isDiscardingRetainedProject = true
+        let shownAudioPath = coordinator.lastCompletedOutput?.audioURL.path
+        let shownError = coordinator.errorMessage
+        Task { @MainActor in
+            let discarded = await MacStudioGenerationActions.discardRetainedLongFormProject(
+                mode: .design, appModel: appModel, shownCompletedAudioPath: shownAudioPath, shownErrorMessage: shownError
+            )
+            isDiscardingRetainedProject = false
+            if discarded {
+                generate()
+            } else {
+                coordinator.rejectStart(MacInterfaceText.historyDeleteError)
+            }
+        }
     }
 
     private func generate() {

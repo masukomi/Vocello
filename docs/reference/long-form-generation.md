@@ -34,9 +34,14 @@ session sits in it (`LivePreviewJoinedSegmentSpan`, from the assembly's frame ma
 position as a single take continues into its own file, a segment heard to its end from its content
 end, and loads the output without playing it when the last segment was heard through. A joined output
 that fails its check shows the failure in the Studio with Retry, which generates the whole script
-again; the Long-form caption above the script (`textInput_longFormIndicator`) is the button that
-opens the sheet on the script as a project, for its segment review, Resume and per-segment
-Regenerate, and the Mac smoke journey starts its project there:
+again. Retry on a retained project first deletes it (`MacStudioGenerationActions
+.discardRetainedLongFormProject`: its History rows through the single-row delete, takes before
+the joined row, then its manifest), so the outputs folder keeps only runs the listener kept; the
+card's Edit control opens the sheet on the finished project's segments for per-segment
+Regenerate, as does the error bar's for a failed project with saved takes. The Long-form caption
+above the script (`textInput_longFormIndicator`) is the button that opens the sheet on the script
+as a project, for its segment review, Resume and per-segment Regenerate, and the Mac smoke journey
+starts its project there:
 
 **Pause markers (GitHub #117, since 2026-10-29).** A script may ask for silence in its own text:
 `<2s>`, `<250ms>` — an integer, then `s` or `ms`, inside angle brackets with no spaces, in either

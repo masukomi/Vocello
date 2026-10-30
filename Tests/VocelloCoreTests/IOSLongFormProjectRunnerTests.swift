@@ -1314,6 +1314,75 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
         XCTAssertTrue(f.player.calls[streamEnd...].contains(.abortLivePreview))
     }
 
+    // MARK: - The Mac Studio's Retry discards the retained project (GitHub #117)
+
+    func testTheRetainedProjectIsWhatRetryDiscardsAndOnlyWhenShown() async throws {
+        let f = try makeFixture()
+        let coordinator = f.makeCoordinator()
+        f.engine.heldTakes = [0]
+        coordinator.start(request: f.request, ttsEngine: f.store, audioPlayer: f.player, studioCoordinator: f.studio)
+        await waitUntil("the first take to reach the engine") { f.engine.generateRequests.count == 1 }
+        XCTAssertNil(coordinator.retainedProject, "nothing to discard while the project runs")
+        f.engine.heldTakes = []
+        f.engine.releaseGeneration()
+        await waitUntil("the project to finish") { !coordinator.isProcessing }
+        guard case .completed(_, let joinedAudioPath, _) = coordinator.outcome else {
+            return XCTFail("Expected a completed project, got \(String(describing: coordinator.outcome))")
+        }
+
+        let retained = try XCTUnwrap(coordinator.retainedProject)
+        XCTAssertEqual(retained.historyProjectID, f.request.historyProjectID)
+        XCTAssertEqual(retained.joinedAudioPath, joinedAudioPath)
+        XCTAssertNil(retained.failureMessage)
+        let manifestURL = try XCTUnwrap(retained.manifestURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: manifestURL.path), "the acceptance wrote the manifest there")
+        XCTAssertTrue(retained.isShown(completedAudioPath: joinedAudioPath, errorMessage: nil))
+        XCTAssertFalse(retained.isShown(completedAudioPath: "/elsewhere/take.wav", errorMessage: nil), "a later single take hides it")
+        XCTAssertFalse(retained.isShown(completedAudioPath: nil, errorMessage: "some failure"))
+
+        // The project's rows, and only them.
+        let rows = try f.database.fetchGenerations(longFormProjectID: retained.historyProjectID)
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(Set(rows.map(\.longFormRole)), ["segment", "joined"])
+        XCTAssertTrue(try f.database.fetchGenerations(longFormProjectID: "no-such-project").isEmpty)
+
+        // A row that cannot be deleted stops the discard before the joined
+        // row and the manifest; nothing is forgotten.
+        var attempted: [String?] = []
+        let stopped = await LongFormRetainedProjectDiscard.run(
+            rows: rows, manifestURL: manifestURL,
+            deleteRow: { row in attempted.append(row.longFormRole); return .failed },
+            removeManifest: { _ in XCTFail("the manifest stays with the rows") }
+        )
+        XCTAssertFalse(stopped)
+        XCTAssertEqual(attempted, ["segment"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: manifestURL.path))
+
+        // The whole discard: takes before the joined row, then the manifest.
+        var deleted: [String?] = []
+        let discarded = await LongFormRetainedProjectDiscard.run(
+            rows: rows, manifestURL: manifestURL,
+            deleteRow: { row in
+                deleted.append(row.longFormRole)
+                try? f.database.deleteGeneration(id: XCTUnwrap(row.id))
+                try? FileManager.default.removeItem(atPath: row.audioPath)
+                return .deleted
+            },
+            removeManifest: { try FileManager.default.removeItem(at: $0) }
+        )
+        XCTAssertTrue(discarded)
+        XCTAssertEqual(deleted, ["segment", "segment", "segment", "joined"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: manifestURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: joinedAudioPath))
+        XCTAssertTrue(try f.database.fetchAllGenerations().isEmpty)
+
+        coordinator.releaseRetainedProject()
+        XCTAssertNil(coordinator.retainedProject)
+        XCTAssertNil(coordinator.outcome)
+        XCTAssertFalse(coordinator.canRegenerateSegments)
+        XCTAssertFalse(coordinator.canResume)
+    }
+
     // MARK: - Mac Saved Voices delete (BKL-13)
 
     /// The fixture's project carrying the saved voice `voiceID`, as a Clone

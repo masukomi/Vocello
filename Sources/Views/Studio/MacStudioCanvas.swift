@@ -122,6 +122,11 @@ struct MacStudioCanvas<SetupChips: View, Footer: View>: View {
     /// runs the project in place (GitHub #117). The long-form indicator is the
     /// button when this is set.
     let onOpenLongFormSheet: (() -> Void)?
+    /// Retry from the player card or the error bar; nil means Generate.
+    let onRetry: (() -> Void)?
+    /// The finished project's segments in the batch sheet, for per-segment
+    /// Regenerate: the card's and the error bar's Edit when set.
+    let onEditSegments: (() -> Void)?
 
     @State private var isScriptFocused = false
     /// Clear empties the script through the editor as an undoable edit (MAC-24).
@@ -148,7 +153,9 @@ struct MacStudioCanvas<SetupChips: View, Footer: View>: View {
         onInstallModel: @escaping () -> Void,
         onPlayerDismiss: @escaping () -> Void,
         onSaveAsVoice: (() -> Void)? = nil,
-        onOpenLongFormSheet: (() -> Void)? = nil
+        onOpenLongFormSheet: (() -> Void)? = nil,
+        onRetry: (() -> Void)? = nil,
+        onEditSegments: (() -> Void)? = nil
     ) {
         self.mode = mode
         self.accessibilityPrefix = accessibilityPrefix
@@ -171,6 +178,8 @@ struct MacStudioCanvas<SetupChips: View, Footer: View>: View {
         self.onPlayerDismiss = onPlayerDismiss
         self.onSaveAsVoice = onSaveAsVoice
         self.onOpenLongFormSheet = onOpenLongFormSheet
+        self.onRetry = onRetry
+        self.onEditSegments = onEditSegments
     }
 
     var body: some View {
@@ -385,9 +394,10 @@ struct MacStudioCanvas<SetupChips: View, Footer: View>: View {
                     tint: tint,
                     onDismiss: onPlayerDismiss,
                     onCancel: onCancel,
-                    onRetry: onGenerate,
+                    onRetry: onRetry ?? onGenerate,
                     canRetry: canGenerate,
-                    onSaveAsVoice: onSaveAsVoice
+                    onSaveAsVoice: onSaveAsVoice,
+                    onEditSegments: onEditSegments
                 )
                 .id("studioPlayerCard")
             }
@@ -435,9 +445,25 @@ struct MacStudioCanvas<SetupChips: View, Footer: View>: View {
     }
 
     /// The phone's error bar: one capsule the height of the CTA that retries
-    /// when clicked, rather than a block of text above a separate button.
+    /// when clicked, rather than a block of text above a separate button. A
+    /// failed project whose takes are saved also offers its segments.
     private func errorBar(_ message: String) -> some View {
-        Button(action: onGenerate) {
+        HStack(spacing: MacTheme.Spacing.sm) {
+            errorCapsule(message)
+            if let onEditSegments {
+                MacIconButton(
+                    symbol: "pencil",
+                    label: MacInterfaceText.studioEditSegments,
+                    accessibilityIdentifier: "textInput_editSegments",
+                    size: MacControl.primary.height,
+                    action: onEditSegments
+                )
+            }
+        }
+    }
+
+    private func errorCapsule(_ message: String) -> some View {
+        Button(action: onRetry ?? onGenerate) {
             HStack(spacing: MacTheme.Spacing.md) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: MacControl.field.glyph, weight: .semibold))

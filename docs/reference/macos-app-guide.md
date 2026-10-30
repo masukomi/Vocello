@@ -101,7 +101,7 @@ setup chips wrap when the actual available width cannot fit them.
 | Generate CTA | `textInput_generateButton`; error bar `textInput_generationError` retries |
 | Generating | `textInput_generatingBar` with `textInput_cancelButton`; once audio streams, the player card `studio_livePreview_card` carries the same cancel |
 | Live preview | `studio_livePreview_card`, with `studio_livePreview_playPause`, `studio_livePreview_scrubber`, `studio_livePreview_badge` and `textInput_cancelButton` |
-| Completed take | `studio_inlinePlayer_generation_<id>` carries the inline waveform, `studio_inlinePlayer_playPause`, `studio_inlinePlayer_scrubber`, `studio_inlinePlayer_retry`, `studio_inlinePlayer_saveAs`, `studio_inlinePlayer_reveal` and `studio_inlinePlayer_dismiss` (confirmed by `studio_inlinePlayer_dismissConfirm`). All three modes suppress duplicate sidebar transport while their displayed take owns audio. |
+| Completed take | `studio_inlinePlayer_generation_<id>` carries the inline waveform, `studio_inlinePlayer_playPause`, `studio_inlinePlayer_scrubber`, `studio_inlinePlayer_retry`, `studio_inlinePlayer_editSegments` (a finished long-form project only: its segments in the batch sheet; the error bar's `textInput_editSegments` is the same for a failed project with saved takes), `studio_inlinePlayer_saveAs`, `studio_inlinePlayer_reveal` and `studio_inlinePlayer_dismiss` (confirmed by `studio_inlinePlayer_dismissConfirm`). All three modes suppress duplicate sidebar transport while their displayed take owns audio. |
 | Batch | `textInput_batchButton` line-by-line toggle (grey off, tinted and selected on; Generate opens the matching workflow) |
 | Pinned seed chip | `textInput_seedPinChip` while a seed is pinned (DP-15); its confirmation's `textInput_seedUnpin` clears it back to fresh-seed-per-take. Shared across all three modes |
 
@@ -256,7 +256,10 @@ marker (`<2s>`, `<250ms>`; `docs/reference/long-form-generation.md`), and since 
 that project in the Studio itself, as a single take runs: the dock shows the live card, then one
 joined clip titled after the voice, and History gets one project row with its segments under the
 disclosure; Cancel stops the project, and a joined output that fails its check shows the failure
-with Retry. The
+with Retry. Retry on a project first deletes that project (its takes, joined clip, manifest and
+History rows), so the outputs folder keeps only runs the listener kept; the card's Edit control
+(and the error bar's, for a failed project with saved takes) opens the batch sheet on the
+project's segments for per-segment Regenerate. The
 line-by-line toggle overrides both single-take and long-form routing in all three Studio modes;
 a line with a pause marker then runs as a long-form project of its own, and its joined clip is
 the line's clip.

@@ -329,6 +329,7 @@ struct MacHistoryScreen: View {
         .accessibilityIdentifier("screen_history")
         .onAppear(perform: handleAppear)
         .onReceive(generationLibraryEvents.generationAppended) { generation in handleGenerationAppended(generation) }
+        .onReceive(generationLibraryEvents.generationsRemoved) { _ in reloadHistory() }
         .onReceive(NotificationCenter.default.publisher(for: .generationHistoryRecoveryChanged)) { _ in
             refreshRecoveryState()
         }

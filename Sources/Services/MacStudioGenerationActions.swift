@@ -120,6 +120,60 @@ enum MacStudioGenerationActions {
         return true
     }
 
+    /// The Studio's Retry (GitHub #117): the retained long-form project of
+    /// `mode`, the one the dock shows, goes before the script runs again, so
+    /// the outputs folder holds no run the listener gave up on. Its History
+    /// rows go through the single-row delete (which removes each take and the
+    /// joined clip when nothing else uses them, and keeps a removal it could
+    /// not make for recovery, as History's own delete does), takes before the
+    /// joined row, then its manifest (`LongFormRetainedProjectDiscard`).
+    /// Returns false when the project could not be discarded, in whole or in
+    /// part: its rows then stay in History and the coordinator keeps it; a
+    /// caller does not generate over it. True when nothing was retained.
+    static func discardRetainedLongFormProject(
+        mode: GenerationMode,
+        appModel: MacAppModel,
+        shownCompletedAudioPath: String?,
+        shownErrorMessage: String?
+    ) async -> Bool {
+        guard appModel.longForm.lastMode == mode, let retained = appModel.longForm.retainedProject,
+              retained.isShown(completedAudioPath: shownCompletedAudioPath, errorMessage: shownErrorMessage)
+        else { return true }
+        let projectID = retained.historyProjectID
+        let rows: [Generation]
+        do {
+            rows = try await Task.detached(priority: .userInitiated) { @concurrent () async throws -> [Generation] in
+                try DatabaseService.shared.fetchGenerations(longFormProjectID: projectID)
+            }.value
+        } catch {
+            return false
+        }
+        let localization = MacInterfaceLanguage.current
+        let discarded = await LongFormRetainedProjectDiscard.run(
+            rows: rows,
+            manifestURL: retained.manifestURL,
+            deleteRow: { row in
+                switch await GenerationHistoryRecovery.deleteSingle(
+                    recordID: row.id, audioPath: row.audioPath, localization: localization
+                ) {
+                case .deleted:
+                    return .deleted
+                case .audioCleanupFailure:
+                    _ = await GenerationHistoryRecovery.retainAudioRemoval(row.audioPath)
+                    return .audioKept
+                case .databaseFailure, .removalUnrecorded:
+                    return .failed
+                }
+            },
+            removeManifest: { try FileManager.default.removeItem(at: $0) }
+        )
+        // Rows may have gone before a failure; History shows what is left.
+        GenerationLibraryEvents.shared.announceGenerationsRemoved()
+        guard discarded else { return false }
+        appModel.longForm.releaseRetainedProject()
+        return true
+    }
+
     /// The Studio's Cancel for `mode`: the long-form project running from the
     /// Studio cancels through its own coordinator (as its sheet's Cancel does),
     /// anything else through the single-take runner.

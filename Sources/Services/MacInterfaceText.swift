@@ -1723,6 +1723,10 @@ enum MacInterfaceText {
         localization.string(localized: "vocello.mac.studio.dismissTakeDetail", defaultValue: "The take stays in History; only the player closes.",
                comment: "macOS interface: detail of the confirmation that closes the Studio player card. Presentation only.")
     }
+    static var studioEditSegments: String {
+        localization.string(localized: "vocello.mac.studio.editSegments", defaultValue: "Edit segments",
+               comment: "macOS interface: VoiceOver label of the Studio player card action that opens a finished long-form project's segments for regeneration. Presentation only.")
+    }
     static var studioGenerateAgain: String {
         localization.string(localized: "vocello.mac.studio.generateAgain", defaultValue: "Generate again",
                comment: "macOS interface: VoiceOver label of the Studio player card action that generates the same script again. Presentation only.")

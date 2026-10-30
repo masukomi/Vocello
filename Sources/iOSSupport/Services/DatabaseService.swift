@@ -290,6 +290,27 @@ final class DatabaseService: @unchecked Sendable {
         }
     }
 
+    /// The rows of one long-form project (its takes, joined output and
+    /// superseded rows), for the Studio's Retry that discards the project
+    /// (GitHub #117). Read on the writer after long-form reconciliation, like
+    /// `fetchAllGenerationsForClear`: while a journal needs recovery it throws
+    /// instead of withholding project rows, so a discard never runs over rows
+    /// it did not see.
+    func fetchGenerations(longFormProjectID: String) throws -> [Generation] {
+        let dbQueue = try requireQueue(for: .read)
+        do {
+            return try dbQueue.write { db in
+                try longFormAcceptance.reconcile(in: db)
+                return try Generation
+                    .filter(Generation.Columns.longFormProjectID == longFormProjectID)
+                    .order(Generation.Columns.createdAt.desc)
+                    .fetchAll(db)
+            }
+        } catch {
+            throw HistoryPersistenceError.classify(error, operation: .read)
+        }
+    }
+
     /// Every row for clear-all, read on the writer after long-form
     /// reconciliation. While a journal needs recovery it throws instead of
     /// withholding project rows, so a clear's bound never covers a row it did

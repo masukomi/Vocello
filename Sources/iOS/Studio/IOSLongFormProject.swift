@@ -495,6 +495,43 @@ final class IOSLongFormCoordinator {
         return true
     }
 
+    /// The retained project, for the Mac Studio's Retry, which discards the
+    /// project the dock shows before the script runs again (GitHub #117). Nil
+    /// while a project runs or none is retained.
+    var retainedProject: RetainedLongFormProject? {
+        guard !isProcessing, let request = lastRequest, let outcome else { return nil }
+        let directory = outcome.segments.compactMap(\.audioPath).first.map {
+            URL(fileURLWithPath: $0).deletingLastPathComponent()
+        }
+        let manifestURL = directory?.appendingPathComponent(
+            "long_form_manifest_\(request.projectDigestPrefix)_\(request.projectStartID).json",
+            isDirectory: false
+        )
+        var joinedAudioPath: String?
+        var failureMessage: String?
+        switch outcome {
+        case .completed(_, let path, _): joinedAudioPath = path
+        case .failed(_, let message): failureMessage = message
+        case .cancelled: break
+        }
+        return RetainedLongFormProject(
+            historyProjectID: request.historyProjectID,
+            manifestURL: manifestURL,
+            joinedAudioPath: joinedAudioPath,
+            failureMessage: failureMessage
+        )
+    }
+
+    /// Forgets the retained project once its rows and files are gone: no
+    /// Resume or Regenerate can read them, and the sheet shows no outcome.
+    func releaseRetainedProject() {
+        guard !isProcessing else { return }
+        lastRequest = nil
+        outcome = nil
+        segments = []
+        replacements = []
+    }
+
     /// A completed project with retained plan identity can regenerate any
     /// single segment; the joined output is reassembled around the new take.
     /// So can a project that stopped with every segment saved (its joined
@@ -820,6 +857,66 @@ final class IOSLongFormCoordinator {
             if studioCoordinator.fail(message, attempt: studioAttempt) {
                 hooks.notifyWarning()
             }
+        }
+    }
+}
+
+/// What the coordinator retains of its last project, as the Mac Studio's
+/// Retry and Edit read it (GitHub #117): the History identity its rows carry,
+/// its manifest, and what the dock may be showing of it, the joined clip of a
+/// completed project or the message of a failed one, so a Retry on a later
+/// single take never reaches it.
+struct RetainedLongFormProject: Equatable, Sendable {
+    let historyProjectID: String
+    let manifestURL: URL?
+    let joinedAudioPath: String?
+    let failureMessage: String?
+
+    /// The dock shows this project: its joined clip is the completed output,
+    /// or its failure is the error shown.
+    func isShown(completedAudioPath: String?, errorMessage: String?) -> Bool {
+        if let joinedAudioPath { return completedAudioPath == joinedAudioPath }
+        if let failureMessage { return errorMessage == failureMessage }
+        return false
+    }
+}
+
+/// The Mac Studio's Retry discards the retained project (GitHub #117): its
+/// rows in order, takes and superseded rows before the joined row, each
+/// through the History delete it is given, then the manifest. It stops at the
+/// first row the delete could not make and reports it, so a project is never
+/// half-forgotten; the manifest goes only once every row did.
+enum LongFormRetainedProjectDiscard {
+    enum RowOutcome: Equatable, Sendable {
+        case deleted
+        /// The row went; its audio stayed for a later reconcile.
+        case audioKept
+        case failed
+    }
+
+    /// Takes and superseded rows first, the joined row last, so a stop part
+    /// way leaves a project History can still show.
+    static func ordered(_ rows: [Generation]) -> [Generation] {
+        rows.sorted { ($0.longFormRole == "joined" ? 1 : 0) < ($1.longFormRole == "joined" ? 1 : 0) }
+    }
+
+    /// False when a row could not be deleted (the rows after it and the
+    /// manifest stay) or the manifest could not be removed.
+    static func run(
+        rows: [Generation],
+        manifestURL: URL?,
+        deleteRow: (Generation) async -> RowOutcome,
+        removeManifest: (URL) throws -> Void
+    ) async -> Bool {
+        for row in ordered(rows) where await deleteRow(row) == .failed {
+            return false
+        }
+        guard let manifestURL, FileManager.default.fileExists(atPath: manifestURL.path) else { return true }
+        do {
+            try removeManifest(manifestURL)
+            return true
+        } catch {
+            return false
         }
     }
 }

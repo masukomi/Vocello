@@ -49,6 +49,9 @@ struct MacStudioPlayerCard: View {
     let onRetry: () -> Void
     var canRetry = true
     var onSaveAsVoice: (() -> Void)? = nil
+    /// A finished long-form project's segments, for per-segment Regenerate
+    /// (GitHub #117): the Edit control between Retry and Save As when set.
+    var onEditSegments: (() -> Void)? = nil
 
     @State private var isConfirmingDismiss = false
     @State private var saveAsFailure: String?
@@ -226,6 +229,15 @@ struct MacStudioPlayerCard: View {
                     action: onRetry
                 )
                 .disabled(!canRetry)
+                if let onEditSegments {
+                    MacIconButton(
+                        symbol: "pencil",
+                        label: MacInterfaceText.studioEditSegments,
+                        accessibilityIdentifier: "studio_inlinePlayer_editSegments",
+                        size: MacControl.icon.height,
+                        action: onEditSegments
+                    )
+                }
                 MacIconButton(
                     symbol: "square.and.arrow.down",
                     label: MacInterfaceText.historySaveAs,

@@ -17,7 +17,15 @@ final class GenerationLibraryEvents {
     /// `generationAppended` so they can avoid full reloads.
     let generationSaved = PassthroughSubject<Void, Never>()
 
+    /// Fires after rows were deleted outside the History screen (the Studio's
+    /// Retry discarding a long-form project, GitHub #117); History reloads.
+    let generationsRemoved = PassthroughSubject<Void, Never>()
+
     private init() {}
+
+    func announceGenerationsRemoved() {
+        generationsRemoved.send(())
+    }
 
     /// Convenience: announce a freshly-persisted Generation, firing
     /// both publishers for callers that haven't migrated yet.

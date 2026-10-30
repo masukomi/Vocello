@@ -305,6 +305,10 @@ private final class HeadlessLongFormPlayback: IOSLongFormAudioPlayback {
     func completeStreamingPreview(
         result: GenerationResult, title: String, shouldAutoPlay: Bool, playbackOperationID: UUID?
     ) {}
+    func completeProjectPreview(
+        result: GenerationResult, title: String, shouldAutoPlay: Bool, playbackOperationID: UUID?,
+        joinedSpans: [String: LivePreviewJoinedSegmentSpan]
+    ) {}
     func abortLivePreviewIfNeeded() {}
     func finishGenerationPreview(playbackOperationID: UUID) {}
 }

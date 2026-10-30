@@ -393,6 +393,10 @@ private final class MacLineBatchSilentPlayback: IOSLongFormAudioPlayback {
     func setLivePreviewEstimate(_ estimate: LivePreviewEstimate?) {}
     func prepareStreamingPreview(title: String, shouldAutoPlay: Bool, generationID: UUID?, playbackOperationID: UUID?) {}
     func completeStreamingPreview(result: GenerationResult, title: String, shouldAutoPlay: Bool, playbackOperationID: UUID?) {}
+    func completeProjectPreview(
+        result: GenerationResult, title: String, shouldAutoPlay: Bool, playbackOperationID: UUID?,
+        joinedSpans: [String: LivePreviewJoinedSegmentSpan]
+    ) {}
     func abortLivePreviewIfNeeded() {}
     func finishGenerationPreview(playbackOperationID: UUID) {}
 }

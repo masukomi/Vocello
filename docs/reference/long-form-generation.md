@@ -26,7 +26,13 @@ Studio, the Mac line batch's per-line check and `vocello generate` use the same 
 2026-10-29 the Mac Studio screens run such a script in place, like a single take
 (`MacStudioGenerationActions.startLongFormProject`: the dock's live card while the takes stream,
 then the joined clip, titled after the voice; the Studio's Cancel stops the project through its
-coordinator), so Generate opens the batch sheet only for the line-by-line toggle. A joined output
+coordinator), so Generate opens the batch sheet only for the line-by-line toggle. The narration
+plays on through the join (since 2026-10-30; before, the runner cleared it and the joined clip
+started from 0): the coordinator hands the player the joined output with where each segment's
+session sits in it (`LivePreviewJoinedSegmentSpan`, from the assembly's frame map, through
+`IOSLongFormAudioPlayback.completeProjectPreview`), and the player continues from the heard
+position as a single take continues into its own file, a segment heard to its end from its content
+end, and loads the output without playing it when the last segment was heard through. A joined output
 that fails its check shows the failure in the Studio with Retry, which generates the whole script
 again; the Long-form caption above the script (`textInput_longFormIndicator`) is the button that
 opens the sheet on the script as a project, for its segment review, Resume and per-segment

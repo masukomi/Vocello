@@ -81,8 +81,46 @@ protocol IOSLongFormAudioPlayback: AnyObject, Sendable {
         shouldAutoPlay: Bool,
         playbackOperationID: UUID?
     )
+    /// The project's joined output, with where each segment's live session
+    /// sits in it (by the take's generation ID), so playback continues from
+    /// the heard position instead of restarting (GitHub #117).
+    func completeProjectPreview(
+        result: GenerationResult,
+        title: String,
+        shouldAutoPlay: Bool,
+        playbackOperationID: UUID?,
+        joinedSpans: [String: LivePreviewJoinedSegmentSpan]
+    )
     func abortLivePreviewIfNeeded()
     func finishGenerationPreview(playbackOperationID: UUID)
+}
+
+/// Where one long-form segment's live preview sits in the project's joined
+/// output (GitHub #117). The segments narrate live one after another while
+/// the project generates, and the joined output is another file (edges
+/// trimmed, pauses inserted), so the handoff maps the heard position of the
+/// segment that plays into it, as a single take continues into its own file,
+/// instead of starting the joined output from 0. Defined with the protocol
+/// so every host that compiles the runner has it.
+struct LivePreviewJoinedSegmentSpan: Equatable, Sendable {
+    /// Joined time less segment time: the segment's content start in the
+    /// joined output, less the leading silence the join trimmed from it.
+    let startOffset: TimeInterval
+    /// Where the segment's content ends in the joined output. A segment heard
+    /// to its end continues from here: the pause, then the next segment, or
+    /// the end of the output for the last one.
+    let contentEnd: TimeInterval
+
+    /// The joined-output position that continues `heardTime` of the segment's
+    /// preview, which had `previewDuration` of audio.
+    func joinedTime(heardTime: TimeInterval, previewDuration: TimeInterval) -> TimeInterval {
+        let heard = max(heardTime, 0)
+        let replayThreshold: TimeInterval = 0.12
+        if previewDuration > 0, heard >= previewDuration - replayThreshold {
+            return contentEnd
+        }
+        return min(max(startOffset + heard, 0), contentEnd)
+    }
 }
 
 /// The runner's collaborators that are the same on both platforms: the output
@@ -593,7 +631,8 @@ final class IOSLongFormCoordinator {
                 request: request,
                 audioPlayer: audioPlayer,
                 studioCoordinator: studioCoordinator,
-                studioAttempt: attempt
+                studioAttempt: attempt,
+                joinedSpans: runner.joinedLivePreviewSpans
             )
         }
     }
@@ -721,7 +760,8 @@ final class IOSLongFormCoordinator {
                 request: request,
                 audioPlayer: audioPlayer,
                 studioCoordinator: studioCoordinator,
-                studioAttempt: attempt
+                studioAttempt: attempt,
+                joinedSpans: runner.joinedLivePreviewSpans
             )
         }
     }
@@ -734,7 +774,8 @@ final class IOSLongFormCoordinator {
         request: IOSLongFormProjectRequest,
         audioPlayer: any IOSLongFormAudioPlayback,
         studioCoordinator: StudioGenerationCoordinator,
-        studioAttempt: StudioGenerationAttemptToken
+        studioAttempt: StudioGenerationAttemptToken,
+        joinedSpans: [String: LivePreviewJoinedSegmentSpan]
     ) {
         switch outcome {
         case .completed(_, let joinedAudioPath, let joinedDurationSeconds):
@@ -758,7 +799,9 @@ final class IOSLongFormCoordinator {
                 attempt: studioAttempt
             )
             guard accepted else { return }
-            audioPlayer.completeStreamingPreview(
+            // The narration continues into the joined output from where it
+            // is (GitHub #117); the player decides from its own session.
+            audioPlayer.completeProjectPreview(
                 result: GenerationResult(
                     audioPath: joinedAudioPath,
                     durationSeconds: joinedDurationSeconds,
@@ -767,7 +810,8 @@ final class IOSLongFormCoordinator {
                 ),
                 title: String(transcript.prefix(40)),
                 shouldAutoPlay: shouldAutoPlay,
-                playbackOperationID: studioAttempt.rawValue
+                playbackOperationID: studioAttempt.rawValue,
+                joinedSpans: joinedSpans
             )
             hooks.notifySuccess()
         case .cancelled:
@@ -795,6 +839,11 @@ final class IOSLongFormProjectRunner {
     private let cancellationState: IOSLongFormCancellationState
     private let hooks: any IOSLongFormPlatformHooks
     private let services: any IOSLongFormProjectServices
+    /// Where each segment's live session sits in the joined output of the
+    /// last assembly, by the take's generation ID (the player's session
+    /// name): the coordinator hands it to the player with the joined output,
+    /// so the narration continues instead of restarting (GitHub #117).
+    private(set) var joinedLivePreviewSpans: [String: LivePreviewJoinedSegmentSpan] = [:]
 
     init(
         ttsEngine: TTSEngineStore,
@@ -1031,9 +1080,9 @@ final class IOSLongFormProjectRunner {
             return .cancelled(segments: segments)
         }
 
-        // Close the final segment's live session deterministically before the
-        // join so the completed-project handoff never overlaps a draining
-        // live tail.
+        // The operation's stream has ended: the narration plays on through
+        // the join, and the completed project hands it the joined output
+        // where it is (`completeProjectPreview`), or a failure ends it.
         audioPlayer.finishGenerationPreview(playbackOperationID: studioAttempt.rawValue)
         publish(active: nil, message: hooks.presentation.joiningSegments(total))
         var candidateJoinedURL: URL?
@@ -1041,12 +1090,14 @@ final class IOSLongFormProjectRunner {
         do {
             let joined = try await assemble(request: request, segments: segments)
             candidateJoinedURL = joined.outputURL
+            joinedLivePreviewSpans = Self.livePreviewSpans(segments: segments, assembly: joined.evidence)
             let joinedReport = await evaluateQC(
                 path: joined.outputURL.path,
                 expectedPauseCount: request.joinedOutputPauseBudget,
                 excludedFrameRanges: joined.evidence.scriptPauseOutputFrameRanges
             )
             guard joinedReport.passed else {
+                audioPlayer.abortLivePreviewIfNeeded()
                 return .failed(segments: segments, message: hooks.presentation.joinedQCRejected)
             }
             let joinedRecord = request.makeJoinedHistoryRecord(
@@ -1078,12 +1129,34 @@ final class IOSLongFormProjectRunner {
             let acceptanceError = error as? LongFormAcceptanceError
             // Recovery keeps, or completes after resume, what it owns (PA-30).
             if acceptanceError?.leavesCandidateToRecovery == true { candidateJoinedURL = nil }
+            // The narration that played on through the join ends with the project.
+            audioPlayer.abortLivePreviewIfNeeded()
             let cancellationRequested = await cancellationState.wasRequested()
             if error is CancellationError || Task.isCancelled || cancellationRequested {
                 return .cancelled(segments: segments)
             }
             return .failed(segments: segments, message: failureMessage(for: error, afterGeneration: true))
         }
+    }
+
+    /// `joinedLivePreviewSpans` of one assembly: a segment's content start in
+    /// the joined output less the leading silence trimmed from its take, and
+    /// its content end, in seconds.
+    private static func livePreviewSpans(
+        segments: [IOSLongFormSegmentState],
+        assembly: LongFormAssemblyEvidence
+    ) -> [String: LivePreviewJoinedSegmentSpan] {
+        let sampleRate = Double(assembly.sampleRate)
+        guard sampleRate > 0 else { return [:] }
+        var spans: [String: LivePreviewJoinedSegmentSpan] = [:]
+        for (index, map) in assembly.segments.enumerated() {
+            guard index < segments.count, let generationID = segments[index].generationID else { continue }
+            spans[generationID.uuidString] = LivePreviewJoinedSegmentSpan(
+                startOffset: Double(map.contentOutputRange.lowerBound - map.trimmedLeadingFrames) / sampleRate,
+                contentEnd: Double(map.contentOutputRange.upperBound) / sampleRate
+            )
+        }
+        return spans
     }
 
     /// Interface-language copy for a failed segment, join or acceptance
@@ -1269,12 +1342,14 @@ final class IOSLongFormProjectRunner {
             let qualityReports = segments.map(\.qualityReport)
             let joined = try await assemble(request: request, segments: segments)
             candidateAudioURLs.append(joined.outputURL)
+            joinedLivePreviewSpans = Self.livePreviewSpans(segments: segments, assembly: joined.evidence)
             let joinedReport = await evaluateQC(
                 path: joined.outputURL.path,
                 expectedPauseCount: request.joinedOutputPauseBudget,
                 excludedFrameRanges: joined.evidence.scriptPauseOutputFrameRanges
             )
             guard joinedReport.passed else {
+                audioPlayer.abortLivePreviewIfNeeded()
                 onSegmentsUpdated(priorSegments)
                 return (
                     .failed(segments: priorSegments, message: hooks.presentation.regeneratedJoinedQCRejected),

@@ -77,11 +77,14 @@ private final class LongFormFixturePlayer: IOSLongFormAudioPlayback {
         case setLivePreviewEstimate
         case prepareStreamingPreview(generationID: UUID?)
         case completeStreamingPreview(audioPath: String, shouldAutoPlay: Bool)
+        case completeProjectPreview(audioPath: String, shouldAutoPlay: Bool, spanCount: Int)
         case abortLivePreview
         case finishGenerationPreview
     }
 
     private(set) var calls: [Call] = []
+    /// The spans of the last joined output, by the take's generation ID.
+    private(set) var joinedSpans: [String: LivePreviewJoinedSegmentSpan] = [:]
     /// Runs when the run closes the last segment's live session, right before
     /// it joins the segments.
     var onFinishGenerationPreview: (@MainActor () -> Void)?
@@ -110,6 +113,19 @@ private final class LongFormFixturePlayer: IOSLongFormAudioPlayback {
         playbackOperationID: UUID?
     ) {
         calls.append(.completeStreamingPreview(audioPath: result.audioPath, shouldAutoPlay: shouldAutoPlay))
+    }
+
+    func completeProjectPreview(
+        result: GenerationResult,
+        title: String,
+        shouldAutoPlay: Bool,
+        playbackOperationID: UUID?,
+        joinedSpans: [String: LivePreviewJoinedSegmentSpan]
+    ) {
+        self.joinedSpans = joinedSpans
+        calls.append(.completeProjectPreview(
+            audioPath: result.audioPath, shouldAutoPlay: shouldAutoPlay, spanCount: joinedSpans.count
+        ))
     }
 
     func abortLivePreviewIfNeeded() {
@@ -510,8 +526,19 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
             expectedCalls.append(.prepareStreamingPreview(generationID: id))
         }
         expectedCalls.append(.finishGenerationPreview)
-        expectedCalls.append(.completeStreamingPreview(audioPath: joinedAudioPath, shouldAutoPlay: false))
+        expectedCalls.append(.completeProjectPreview(audioPath: joinedAudioPath, shouldAutoPlay: false, spanCount: 3))
         XCTAssertEqual(f.player.calls, expectedCalls)
+        // The joined output carries where each take's narration sits in it,
+        // in take order, so playback continues rather than restarting (GitHub #117).
+        let assembly = try XCTUnwrap(candidate.manifest.assembly)
+        let spans = generationIDs.compactMap { f.player.joinedSpans[$0.uuidString] }
+        XCTAssertEqual(spans.count, 3)
+        XCTAssertEqual(
+            spans.map(\.contentEnd),
+            assembly.segments.map { Double($0.contentOutputRange.upperBound) / Double(assembly.sampleRate) }
+        )
+        XCTAssertEqual(spans.map(\.startOffset), spans.map(\.startOffset).sorted(), "in take order")
+        XCTAssertEqual(spans.last?.contentEnd, Double(assembly.outputFrameCount) / Double(assembly.sampleRate))
         XCTAssertEqual(f.hooks.acceptedJoinedPaths, [joinedAudioPath])
         XCTAssertEqual(f.hooks.successCount, 1)
         XCTAssertEqual(f.hooks.warningCount, 0)
@@ -793,6 +820,13 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
         XCTAssertEqual(segments[2], original[2])
         XCTAssertEqual(segments[1].audioPath, replacementTake.outputPath)
         XCTAssertNotEqual(joinedAudioPath, originalJoinedPath)
+        // The replacement's narration continues into the reassembled output
+        // from its own place, as a project's does (GitHub #117).
+        XCTAssertEqual(
+            f.player.calls.last,
+            .completeProjectPreview(audioPath: joinedAudioPath, shouldAutoPlay: false, spanCount: 3)
+        )
+        XCTAssertNotNil(f.player.joinedSpans[try XCTUnwrap(segments[1].generationID).uuidString])
 
         // Replacement lineage: revision 2 on a fresh, recorded seed.
         XCTAssertEqual(coordinator.replacements.count, 1)
@@ -1236,7 +1270,10 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
         XCTAssertNil(f.studio.errorMessage)
         XCTAssertTrue(f.engine.cancellationReasons.isEmpty)
         XCTAssertFalse(f.player.calls.contains(.abortLivePreview))
-        XCTAssertEqual(f.player.calls.last, .completeStreamingPreview(audioPath: joinedAudioPath, shouldAutoPlay: false))
+        XCTAssertEqual(
+            f.player.calls.last,
+            .completeProjectPreview(audioPath: joinedAudioPath, shouldAutoPlay: false, spanCount: 3)
+        )
     }
 
     /// A Stop accepted before History acceptance begins wins: the project
@@ -1272,6 +1309,9 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
         XCTAssertNil(f.studio.lastCompletedOutput)
         XCTAssertFalse(f.studio.isGenerating)
         XCTAssertTrue(coordinator.canResume)
+        // The narration that played on through the join ends with the project.
+        let streamEnd = try XCTUnwrap(f.player.calls.firstIndex(of: .finishGenerationPreview))
+        XCTAssertTrue(f.player.calls[streamEnd...].contains(.abortLivePreview))
     }
 
     // MARK: - Mac Saved Voices delete (BKL-13)

@@ -63,6 +63,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         }
         generationPlaybackOwnership.begin(operationID)
         generationPlaybackMode = mode
+        liveStreamFinished = false
     }
 
     func ownsGenerationPlayback(_ operationID: UUID) -> Bool {
@@ -204,6 +205,13 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     private var liveSessionID: String?
     @ObservationIgnored private var liveSessionDirectory: String?
     private var liveFinalFilePath: String?
+    /// For a long-form project's joined output (`completeProjectPreview`):
+    /// where each segment's session sits in it, by session name, so the
+    /// handoff continues from the heard position (GitHub #117).
+    @ObservationIgnored private var liveJoinedSpans: [String: LivePreviewJoinedSegmentSpan] = [:]
+    /// The operation's stream has ended (`finishGenerationPreview`): a queue
+    /// that then runs dry is the narration's end, not an underrun.
+    @ObservationIgnored private var liveStreamFinished = false
     /// Auto-play, user and system holds and explicit Play for the current
     /// session and its generation operation (U04, U06).
     @ObservationIgnored private var liveAutoplay = LivePreviewAutoplayState()
@@ -387,10 +395,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             return
         }
         recordCompletedLiveSessionID(liveSessionID)
+        let position = finalHandoffPosition(heardTime: heardTime, heardToEnd: false)
         let handoff = Self.finalPlaybackHandoff(
             heardLivePreview: livePlaybackStarted,
-            currentTime: heardTime,
-            previewDuration: heardTime,
+            currentTime: position.currentTime,
+            previewDuration: position.previewDuration,
             duration: duration,
             autoPlayEnabled: liveAutoplayEnabled
         )
@@ -551,9 +560,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
                 // An explicit Play must resume the heard position, even when
                 // the entire finalized preview is still queued. The automatic
                 // drain policy intentionally avoids replay, so cannot own this
-                // user action (or gate it on the Auto-play preference).
+                // user action (or gate it on the Auto-play preference). A
+                // long-form segment's position maps into the joined output.
                 let decision = AudioPlaybackResumePolicy.explicitPlay(
-                    currentTime: currentTime, duration: duration
+                    currentTime: finalHandoffPosition(heardTime: currentTime, heardToEnd: false).currentTime,
+                    duration: duration
                 )
                 switchToFinalFilePlayback(
                     preserveCurrentTime: decision.position,
@@ -795,6 +806,82 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         )
     }
 
+    /// A long-form project's joined output (GitHub #117). The segment that
+    /// plays (or waits, drained) hands over to it where `joinedSpans` places
+    /// its heard position, exactly as a single take hands over to its own
+    /// file; the segments still waiting behind it are in the joined output,
+    /// so they go. With no live session of the project left, the joined
+    /// output is a plain result: it plays from 0 when Auto-play allows.
+    func completeProjectPreview(
+        result: PlaybackGenerationResult, title: String, shouldAutoPlay: Bool,
+        playbackOperationID: UUID?, joinedSpans: [String: LivePreviewJoinedSegmentSpan]
+    ) {
+        #if os(macOS)
+        guard let playbackOperationID, ownsGenerationPlayback(playbackOperationID) else { return }
+        #endif
+        discardQueuedLiveSessions()
+        guard playbackMode == .live, let liveSessionID, joinedSpans[liveSessionID] != nil else {
+            if playbackMode == .live || liveSessionID != nil {
+                clearPlayback()
+            }
+            applyCompletedResult(
+                PlaybackGenerationResult(
+                    audioPath: result.audioPath,
+                    durationSeconds: result.durationSeconds,
+                    streamSessionDirectory: nil,
+                    usedStreaming: false
+                ),
+                title: title,
+                shouldAutoPlay: shouldAutoPlay,
+                playbackOperationID: playbackOperationID,
+                generationMode: generationPlaybackMode
+            )
+            return
+        }
+        liveJoinedSpans = joinedSpans
+        // The joined output's duration is the project's: a trimmed segment's
+        // preview can be longer than the one-segment output it became.
+        duration = result.durationSeconds
+        applyCompletedResult(
+            PlaybackGenerationResult(
+                audioPath: result.audioPath,
+                durationSeconds: result.durationSeconds,
+                streamSessionDirectory: nil,
+                usedStreaming: true
+            ),
+            title: title,
+            shouldAutoPlay: shouldAutoPlay,
+            playbackOperationID: playbackOperationID,
+            generationMode: generationPlaybackMode
+        )
+    }
+
+    /// The heard position the final file continues from, as
+    /// `LivePreviewFinalHandoff.resolve` takes it: a long-form segment's
+    /// position mapped into the joined output (GitHub #117), else its own.
+    /// `heardToEnd` says the session played everything it received (its queue
+    /// drained after its stream ended), so the preview's whole duration
+    /// counts as heard; a retired or stopped session keeps `heardTime` as is.
+    private func finalHandoffPosition(
+        heardTime: TimeInterval,
+        heardToEnd: Bool
+    ) -> (currentTime: TimeInterval, previewDuration: TimeInterval) {
+        guard let liveSessionID, let span = liveJoinedSpans[liveSessionID] else {
+            return (heardTime, livePreviewDuration)
+        }
+        let joined = span.joinedTime(
+            heardTime: heardToEnd ? max(heardTime, livePreviewDuration) : heardTime,
+            previewDuration: heardToEnd ? livePreviewDuration : 0
+        )
+        return (joined, 0)
+    }
+
+    /// The session's queue is empty and it was not retired: what it received
+    /// is what was heard.
+    private var liveSessionHeardThrough: Bool {
+        livePlayback.scheduledCount == 0 && livePreviewDisabledSessionID != liveSessionID
+    }
+
     private func applyCompletedResult(
         _ result: PlaybackGenerationResult, title: String, shouldAutoPlay: Bool,
         playbackOperationID: UUID?, generationMode: GenerationMode?
@@ -875,10 +962,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             // U06 (P10-02): the session's own state decides, so a hold
             // (Pause, another player, a recording) is not undone by the
             // caller's Auto-play preference.
+            let position = finalHandoffPosition(heardTime: currentTime, heardToEnd: liveSessionHeardThrough)
             let handoff = Self.finalPlaybackHandoff(
                 heardLivePreview: livePlaybackStarted,
-                currentTime: currentTime,
-                previewDuration: livePreviewDuration,
+                currentTime: position.currentTime,
+                previewDuration: position.previewDuration,
                 duration: duration,
                 autoPlayEnabled: playbackMode == .live && liveSessionID != nil
                     ? liveAutoplayEnabled
@@ -924,16 +1012,19 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     }
     #endif
 
-    /// Internal long-form cleanup preserves the operation's final-file handoff.
-    /// A user dismissal or another audio selection still wins over this cleanup.
+    /// The long-form runner's close of its last segment's stream, before the
+    /// join: no further chunk belongs to the operation. The narration plays on
+    /// through the segments it still holds (or waits, drained) until
+    /// `completeProjectPreview` hands it the joined output where it is, or
+    /// `abortLivePreviewIfNeeded` ends it (GitHub #117). A user dismissal or
+    /// another audio selection still wins meanwhile.
     func finishGenerationPreview(playbackOperationID: UUID) {
         #if os(macOS)
         guard ownsGenerationPlayback(playbackOperationID) else { return }
         generationPlaybackOwnership.finishStream(operationID: playbackOperationID)
         #endif
         pendingLivePreviewEstimate = nil
-        guard !takeQueue.isEmpty || playbackMode == .live || liveSessionID != nil else { return }
-        clearPlayback()
+        liveStreamFinished = true
     }
 
     // MARK: - Notifications
@@ -1568,10 +1659,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
 
     private func attemptLivePlay() {
         if liveFinalFilePath != nil, !isPlaying {
+            let position = finalHandoffPosition(heardTime: currentTime, heardToEnd: liveSessionHeardThrough)
             let handoff = Self.finalPlaybackHandoff(
                 heardLivePreview: livePlaybackStarted,
-                currentTime: currentTime,
-                previewDuration: livePreviewDuration,
+                currentTime: position.currentTime,
+                previewDuration: position.previewDuration,
                 duration: duration,
                 autoPlayEnabled: liveAutoplayEnabled
             )
@@ -1651,9 +1743,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             // U07: a waiting take means this stream has ended, so this is the
             // take's end, not an underrun; the next take starts.
             if promoteQueuedLiveSession() { return }
-            liveUnderrunCount += 1
-            AppPerformanceSignposts.emit("Live Preview Underrun")
-            AppGenerationTimeline.shared.recordPlaybackUnderrun(id: liveSessionID)
+            if !liveStreamFinished {
+                liveUnderrunCount += 1
+                AppPerformanceSignposts.emit("Live Preview Underrun")
+                AppGenerationTimeline.shared.recordPlaybackUnderrun(id: liveSessionID)
+            }
             livePlayback.pauseNode()
             isPlaying = false
             stopTimer()
@@ -1675,10 +1769,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         currentTime = heardTime
 
         if liveFinalFilePath != nil {
+            let position = finalHandoffPosition(heardTime: currentTime, heardToEnd: true)
             let handoff = Self.finalPlaybackHandoff(
                 heardLivePreview: livePlaybackStarted,
-                currentTime: currentTime,
-                previewDuration: livePreviewDuration,
+                currentTime: position.currentTime,
+                previewDuration: position.previewDuration,
                 duration: duration,
                 autoPlayEnabled: liveAutoplayEnabled
             )
@@ -1741,6 +1836,8 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             liveSessionID = nil
             liveSessionDirectory = nil
             liveFinalFilePath = nil
+            liveJoinedSpans = [:]
+            liveStreamFinished = false
             liveAutoplay.endSession()
             pendingLivePreviewEstimate = nil
             livePreviewDisabledSessionID = nil
@@ -1876,6 +1973,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             liveSessionID = nil
             liveSessionDirectory = nil
             liveFinalFilePath = nil
+            liveJoinedSpans = [:]
             liveAutoplay.endSession()
         } else {
             teardownLivePlayback(clearSession: true)
@@ -2087,10 +2185,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             if !livePlayback.isNodePlaying, liveFinalFilePath != nil {
                 isPlaying = false
                 stopTimer()
+                let position = finalHandoffPosition(heardTime: currentTime, heardToEnd: liveSessionHeardThrough)
                 let handoff = Self.finalPlaybackHandoff(
                     heardLivePreview: livePlaybackStarted,
-                    currentTime: currentTime,
-                    previewDuration: livePreviewDuration,
+                    currentTime: position.currentTime,
+                    previewDuration: position.previewDuration,
                     duration: duration,
                     autoPlayEnabled: liveAutoplayEnabled
                 )

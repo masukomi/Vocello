@@ -293,6 +293,64 @@ final class LivePreviewAutoplayStateTests: XCTestCase {
     }
 }
 
+/// GitHub #117: a long-form segment's live preview continues into the joined
+/// output where it is, not from 0.
+final class LivePreviewJoinedSegmentSpanTests: XCTestCase {
+    func testAHeardPositionMapsIntoTheJoinedOutputThroughTheTrimmedLead() {
+        // The second segment: 0.3 s of its take was trimmed, its content
+        // starts at 10.0 s of the joined output and ends at 14.0 s.
+        let span = LivePreviewJoinedSegmentSpan(startOffset: 9.7, contentEnd: 14.0)
+        XCTAssertEqual(span.joinedTime(heardTime: 1.5, previewDuration: 4.3), 11.2, accuracy: 0.0001)
+        XCTAssertEqual(span.joinedTime(heardTime: 0, previewDuration: 4.3), 9.7, accuracy: 0.0001)
+        // The first segment's trimmed lead maps to the start of the output, never before it.
+        let first = LivePreviewJoinedSegmentSpan(startOffset: -0.3, contentEnd: 4.0)
+        XCTAssertEqual(first.joinedTime(heardTime: 0.1, previewDuration: 4.3), 0)
+    }
+
+    func testASegmentHeardToItsEndContinuesFromItsContentEnd() {
+        let span = LivePreviewJoinedSegmentSpan(startOffset: 9.7, contentEnd: 14.0)
+        XCTAssertEqual(span.joinedTime(heardTime: 4.3, previewDuration: 4.3), 14.0)
+        XCTAssertEqual(span.joinedTime(heardTime: 4.2, previewDuration: 4.3), 14.0, "within the replay threshold")
+        XCTAssertEqual(span.joinedTime(heardTime: 5.0, previewDuration: 4.3), 14.0, "never past its content")
+        // The last segment's content end is the output's end, so the handoff
+        // loads the file there without playing it, as a take heard to its end.
+        let last = LivePreviewJoinedSegmentSpan(startOffset: 20.0, contentEnd: 24.5)
+        let handoff = LivePreviewFinalHandoff.resolve(
+            heardLivePreview: true,
+            currentTime: last.joinedTime(heardTime: 4.5, previewDuration: 4.5),
+            duration: 24.5,
+            autoPlayEnabled: true
+        )
+        XCTAssertEqual(handoff, LivePreviewFinalHandoff(preserveCurrentTime: 0, shouldAutoPlay: false))
+        // A middle segment heard to its end plays on from its content end.
+        let middle = LivePreviewFinalHandoff.resolve(
+            heardLivePreview: true,
+            currentTime: span.joinedTime(heardTime: 4.3, previewDuration: 4.3),
+            duration: 24.5,
+            autoPlayEnabled: true
+        )
+        XCTAssertEqual(middle, LivePreviewFinalHandoff(preserveCurrentTime: 14.0, shouldAutoPlay: true))
+    }
+
+    func testAnUnstartedPreviewHasNoHeardTime() {
+        let span = LivePreviewJoinedSegmentSpan(startOffset: 9.7, contentEnd: 14.0)
+        XCTAssertEqual(span.joinedTime(heardTime: 0, previewDuration: 0), 9.7, accuracy: 0.0001)
+    }
+
+    /// A retired or paused session (Pause, an output-device change) passes no
+    /// preview duration, so its position maps as heard, never as its end.
+    func testAStoppedSessionKeepsItsPartialPosition() {
+        let span = LivePreviewJoinedSegmentSpan(startOffset: 9.7, contentEnd: 14.0)
+        XCTAssertEqual(span.joinedTime(heardTime: 4.3, previewDuration: 0), 14.0, accuracy: 0.0001)
+        XCTAssertEqual(span.joinedTime(heardTime: 2.0, previewDuration: 0), 11.7, accuracy: 0.0001)
+        let resumed = AudioPlaybackResumePolicy.explicitPlay(
+            currentTime: span.joinedTime(heardTime: 2.0, previewDuration: 0), duration: 24.5
+        )
+        XCTAssertEqual(resumed.position, 11.7, accuracy: 0.0001)
+        XCTAssertTrue(resumed.shouldPlay)
+    }
+}
+
 /// U05: after an underrun, the tail generated before completion is played out
 /// even when it is shorter than the prebuffer the resume waits for.
 final class LivePreviewCompletionPolicyTests: XCTestCase {

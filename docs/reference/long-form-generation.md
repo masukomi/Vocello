@@ -83,7 +83,13 @@ take planned before it is not reproduced by the same seed.
    2026-07-24 and the caller-less in-process engine batch API was removed on 2026-09-24 (the CLI
    `batch` command loops single takes and owns per-item result accounting).
 3. **Bounded assembly.** `BoundedLongFormAssembler` joins the persisted PCM16 segment WAVs in fixed
-   blocks (bounded gain, edge trim/fade over verified non-speech, declared pauses, atomic publish)
+   blocks (bounded gain, edge trim/fade over verified non-speech, declared pauses, atomic publish;
+   since v3, 2026-10-30, a decoder onset click in a take's first 50 ms is cut before the join with
+   a 5 ms fade-in after it, recorded as the segment's `onsetDeclickFrames`: every marker starts a
+   take, and the click that opens a single take unnoticed is a loud pop after a pause; the window
+   is the take's first 50 ms from its first frame, so a click after longer leading silence is not
+   examined, and a take whose speech starts inside a click's 10 ms lookahead loses up to that much
+   of it)
    and the joined output passes its own duration-aware Fast QC with the plan's pause budget, the
    script's own pauses excluded.
 4. **Manifest v4.** `LongFormManifestV4` records plan + execution + assembly + replacement

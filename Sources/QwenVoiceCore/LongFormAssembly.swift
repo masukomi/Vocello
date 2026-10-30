@@ -26,7 +26,15 @@ public enum LongFormAssemblyError: Error, Equatable, Sendable {
 public struct LongFormAssemblyConfiguration: Codable, Equatable, Sendable {
     // v2 (2026-09-26, CORE-12): a segment's boost is capped at the per-take
     // limiter ceiling over its peak. Segments that could not clip join as in v1.
-    public static let currentAlgorithmVersion = 2
+    // v3 (2026-10-30, GitHub #117): a decoder onset click in a take's first
+    // 50 ms is cut before the join (`BoundedLongFormAssembler.onsetDeclickCut`),
+    // with a 5 ms fade-in after the cut. Takes without one join as in v2. The
+    // cut and its fade are not bounded by `maximumTrimMillisecondsPerEdge` or
+    // `maximumFadeMillisecondsPerEdge`, which bound the silence trim and the
+    // non-speech fade: a frame map's `trimmedLeadingFrames` can exceed the
+    // trim maximum by the cut (`onsetDeclickFrames`), and its fade-in can be
+    // the 5 ms when the fade maximum is shorter.
+    public static let currentAlgorithmVersion = 3
 
     public let algorithmVersion: Int
     public let sampleRate: Int
@@ -126,14 +134,51 @@ public struct LongFormSegmentOutputFrameMap: Codable, Equatable, Sendable {
     public let lineage: LongFormRevisionLineage
     public let boundary: LongFormBoundaryKind
     public let sourceFrameCount: Int64
+    /// Source frames before the content: trimmed leading silence, plus the
+    /// onset click cut (`onsetDeclickFrames`) when there was one.
     public let trimmedLeadingFrames: Int64
     public let trimmedTrailingFrames: Int64
     public let contentOutputRange: LongFormOutputFrameRange
     public let insertedPauseOutputRange: LongFormOutputFrameRange
     public let sourceRMS: Double
     public let appliedGain: Double
+    /// The fade-in: over verified non-speech, or the 5 ms after an onset cut.
     public let verifiedNonSpeechFadeInFrames: Int
     public let verifiedNonSpeechFadeOutFrames: Int
+    /// Audible source frames cut from the take's first 50 ms as a decoder
+    /// onset click (assembly v3, GitHub #117); nil when nothing was cut, and
+    /// absent from manifests written before v3.
+    public let onsetDeclickFrames: Int64?
+
+    public init(
+        segmentID: String,
+        lineage: LongFormRevisionLineage,
+        boundary: LongFormBoundaryKind,
+        sourceFrameCount: Int64,
+        trimmedLeadingFrames: Int64,
+        trimmedTrailingFrames: Int64,
+        contentOutputRange: LongFormOutputFrameRange,
+        insertedPauseOutputRange: LongFormOutputFrameRange,
+        sourceRMS: Double,
+        appliedGain: Double,
+        verifiedNonSpeechFadeInFrames: Int,
+        verifiedNonSpeechFadeOutFrames: Int,
+        onsetDeclickFrames: Int64? = nil
+    ) {
+        self.segmentID = segmentID
+        self.lineage = lineage
+        self.boundary = boundary
+        self.sourceFrameCount = sourceFrameCount
+        self.trimmedLeadingFrames = trimmedLeadingFrames
+        self.trimmedTrailingFrames = trimmedTrailingFrames
+        self.contentOutputRange = contentOutputRange
+        self.insertedPauseOutputRange = insertedPauseOutputRange
+        self.sourceRMS = sourceRMS
+        self.appliedGain = appliedGain
+        self.verifiedNonSpeechFadeInFrames = verifiedNonSpeechFadeInFrames
+        self.verifiedNonSpeechFadeOutFrames = verifiedNonSpeechFadeOutFrames
+        self.onsetDeclickFrames = onsetDeclickFrames
+    }
 }
 
 public struct LongFormAssemblyEvidence: Codable, Equatable, Sendable {
@@ -323,7 +368,8 @@ public enum BoundedLongFormAssembler {
                         sourceRMS: analysis.rms,
                         appliedGain: analysis.gain,
                         verifiedNonSpeechFadeInFrames: analysis.fadeInFrames,
-                        verifiedNonSpeechFadeOutFrames: analysis.fadeOutFrames
+                        verifiedNonSpeechFadeOutFrames: analysis.fadeOutFrames,
+                        onsetDeclickFrames: analysis.onsetDeclickFrames
                     )
                 )
             }
@@ -407,8 +453,71 @@ private extension BoundedLongFormAssembler {
         let gain: Double
         let fadeInFrames: Int
         let fadeOutFrames: Int
+        let onsetDeclickFrames: Int64?
     }
 
+}
+
+extension BoundedLongFormAssembler {
+    // Onset declick (v3, GitHub #117). The decoder's first frames can carry a
+    // click: a dense near-full-scale burst in a take's first few milliseconds,
+    // or a 2 to 4 ms spike 20 to 45 ms in, before speech (the Fast QC's
+    // onset-step-burst observation, calibrated 2026-09-13). Inside a single
+    // take it sits at the very start; after a join it follows a pause, where
+    // it is a loud pop. A millisecond of the take's first 50 ms is the end of
+    // such a click when it holds a sharp step (`onsetStepThreshold`, 1/16 of
+    // full scale per sample) at a real level (`onsetPeakFloor`), what follows
+    // from 3 ms after it for the rest of `onsetLookaheadMilliseconds` is at
+    // most `onsetDecayRatio` of it, and audible content still comes after
+    // that lookahead: speech never drops away like that within 50 ms of its
+    // own onset, and a short take that ends there is kept whole. The click's
+    // own tail (each millisecond quieter than the last and still above
+    // `onsetTailRatio` of the click) is cut with it, up to the lookahead; the
+    // content then starts there, with `onsetFadeMilliseconds` of fade-in over
+    // whatever follows. A take whose speech starts inside its click's
+    // lookahead loses up to those milliseconds of it.
+    static let onsetWindowMilliseconds = 50
+    static let onsetLookaheadMilliseconds = 10
+    static let onsetLookaheadSkipMilliseconds = 2
+    static let onsetStepThreshold = 2_048
+    static let onsetPeakFloor = 1_500
+    static let onsetDecayRatio = 0.6
+    static let onsetTailRatio = 0.25
+    static let onsetFadeMilliseconds = 5
+
+    /// The frame the content starts at after the take's onset click, or nil
+    /// when its first 50 ms hold none. `peaks` and `steps` are the per
+    /// millisecond peak magnitude and largest sample-to-sample step over the
+    /// first `onsetWindowMilliseconds + onsetLookaheadMilliseconds`.
+    static func onsetDeclickCut(
+        peaks: [Int],
+        steps: [Int],
+        framesPerMillisecond: Int64,
+        lastAudibleExclusive: Int64
+    ) -> Int64? {
+        var cutMilliseconds: Int?
+        for millisecond in 0 ..< min(onsetWindowMilliseconds, peaks.count, steps.count)
+        where steps[millisecond] >= onsetStepThreshold && peaks[millisecond] >= onsetPeakFloor {
+            let local = peaks[max(0, millisecond - 2) ... millisecond].max() ?? 0
+            let lookaheadEnd = min(peaks.count, millisecond + 1 + onsetLookaheadMilliseconds)
+            let lookahead = min(lookaheadEnd, millisecond + 1 + onsetLookaheadSkipMilliseconds) ..< lookaheadEnd
+            guard !lookahead.isEmpty, let after = peaks[lookahead].max(),
+                  Double(after) <= onsetDecayRatio * Double(local),
+                  lastAudibleExclusive > Int64(millisecond + 1 + onsetLookaheadMilliseconds) * framesPerMillisecond
+            else { continue }
+            // The click's decaying tail goes with it.
+            var end = millisecond + 1
+            let tailFloor = onsetTailRatio * Double(local)
+            while end < lookaheadEnd, peaks[end] < peaks[end - 1], Double(peaks[end]) >= tailFloor {
+                end += 1
+            }
+            cutMilliseconds = end
+        }
+        return cutMilliseconds.map { Int64($0) * framesPerMillisecond }
+    }
+}
+
+private extension BoundedLongFormAssembler {
     static func openReader(
         for segment: LongFormAssemblySegmentSource,
         configuration: LongFormAssemblyConfiguration
@@ -445,6 +554,13 @@ private extension BoundedLongFormAssembler {
         var audibleCount = 0
         var peakMagnitude = 0
         let threshold = Int(configuration.silenceThreshold)
+        // The onset profile: per millisecond peak and largest step over the
+        // declick window and its lookahead.
+        let framesPerMillisecond = Int64(max(1, configuration.sampleRate / 1_000))
+        let onsetProfileMilliseconds = onsetWindowMilliseconds + onsetLookaheadMilliseconds
+        var onsetPeaks = [Int](repeating: 0, count: onsetProfileMilliseconds)
+        var onsetSteps = [Int](repeating: 0, count: onsetProfileMilliseconds)
+        var previousValue: Int?
 
         while absoluteFrame < file.length {
             try Task.checkCancellation()
@@ -458,9 +574,17 @@ private extension BoundedLongFormAssembler {
             }
             for offset in 0..<Int(buffer.frameLength) {
                 let value = unsafe Int(samples[offset])
+                let position = absoluteFrame + Int64(offset)
                 peakMagnitude = max(peakMagnitude, abs(value))
+                let millisecond = Int(position / framesPerMillisecond)
+                if millisecond < onsetProfileMilliseconds {
+                    onsetPeaks[millisecond] = max(onsetPeaks[millisecond], abs(value))
+                    if let previousValue {
+                        onsetSteps[millisecond] = max(onsetSteps[millisecond], abs(value - previousValue))
+                    }
+                }
+                previousValue = value
                 if abs(value) > threshold {
-                    let position = absoluteFrame + Int64(offset)
                     if firstAudible == nil { firstAudible = position }
                     lastAudibleExclusive = position + 1
                     let normalized = Double(value) / Double(Int16.max)
@@ -479,9 +603,19 @@ private extension BoundedLongFormAssembler {
                 * Double(configuration.maximumTrimMillisecondsPerEdge)
                 / 1_000.0).rounded()
         )
-        let contentStart = min(firstAudible, maximumTrimFrames)
+        var contentStart = min(firstAudible, maximumTrimFrames)
         let trailingSilence = file.length - lastAudibleExclusive
         let contentEnd = file.length - min(trailingSilence, maximumTrimFrames)
+        var onsetDeclickFrames: Int64?
+        if let cut = onsetDeclickCut(
+            peaks: onsetPeaks,
+            steps: onsetSteps,
+            framesPerMillisecond: framesPerMillisecond,
+            lastAudibleExclusive: lastAudibleExclusive
+        ), cut > contentStart, cut < contentEnd {
+            onsetDeclickFrames = cut - contentStart
+            contentStart = cut
+        }
         let rms = sqrt(audibleSquareSum / Double(audibleCount))
         let unclampedGain = configuration.targetRMS / max(rms, Double.leastNonzeroMagnitude)
         let loudnessGain = min(configuration.maximumGain, max(configuration.minimumGain, unclampedGain))
@@ -499,14 +633,21 @@ private extension BoundedLongFormAssembler {
                 * Double(configuration.maximumFadeMillisecondsPerEdge)
                 / 1_000.0).rounded()
         )
+        var fadeInFrames = min(maximumFadeFrames, Int(remainingLeadingSilence))
+        if onsetDeclickFrames != nil {
+            // The cut lands inside audio; a hard start there would click on
+            // its own, so the fade runs over what follows.
+            fadeInFrames = max(fadeInFrames, Int(Int64(onsetFadeMilliseconds) * framesPerMillisecond))
+        }
         return SegmentAnalysis(
             sourceFrameCount: file.length,
             contentStart: contentStart,
             contentEnd: contentEnd,
             rms: rms,
             gain: gain,
-            fadeInFrames: min(maximumFadeFrames, Int(remainingLeadingSilence)),
-            fadeOutFrames: min(maximumFadeFrames, Int(remainingTrailingSilence))
+            fadeInFrames: fadeInFrames,
+            fadeOutFrames: min(maximumFadeFrames, Int(remainingTrailingSilence)),
+            onsetDeclickFrames: onsetDeclickFrames
         )
     }
 
@@ -549,8 +690,10 @@ private extension BoundedLongFormAssembler {
                 var scale = analysis.gain
                 if analysis.fadeInFrames > 0,
                    absoluteContentOffset < Int64(analysis.fadeInFrames) {
-                    // Analysis proved this interval is non-speech. No audible
-                    // sample is ever attenuated merely to hide a discontinuity.
+                    // Analysis proved this interval is non-speech, or it is
+                    // the 5 ms after an onset click was cut (v3). No other
+                    // audible sample is attenuated merely to hide a
+                    // discontinuity.
                     scale *= Double(absoluteContentOffset + 1)
                         / Double(analysis.fadeInFrames)
                 }

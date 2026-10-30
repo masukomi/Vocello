@@ -116,8 +116,10 @@ final class LongFormAssemblyTests: XCTestCase {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
         let peak: Int16 = 31_000
-        var peaky = (0..<2_000).map { frame -> Int16 in frame.isMultiple(of: 2) ? 1_000 : -1_000 }
-        for index in stride(from: 100, to: 2_000, by: 400) {
+        // The spikes sit past the first 60 ms, outside the v3 onset window,
+        // so this stays a gain case and nothing is cut.
+        var peaky = (0..<3_500).map { frame -> Int16 in frame.isMultiple(of: 2) ? 1_000 : -1_000 }
+        for index in stride(from: 1_500, to: 3_500, by: 400) {
             peaky[index] = peak
             peaky[index + 1] = -peak
         }
@@ -155,6 +157,8 @@ final class LongFormAssemblyTests: XCTestCase {
 
         let ceiling = Double(PCM16StreamLimiter.ceiling) * Double(Int16.max)
         let peakyGain = evidence.segments[0].appliedGain
+        XCTAssertNil(evidence.segments[0].onsetDeclickFrames)
+        XCTAssertEqual(evidence.segments[0].contentOutputRange.count, 3_500)
         XCTAssertGreaterThan(peakyGain, 1, "the quiet body still gets a boost")
         XCTAssertLessThan(peakyGain, fixture.configuration.maximumGain)
         XCTAssertLessThanOrEqual(Double(peak) * peakyGain, ceiling + 0.5)
@@ -403,6 +407,138 @@ final class LongFormAssemblyTests: XCTestCase {
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
     }
+
+    // MARK: - Onset declick (v3, GitHub #117)
+
+    /// Reads the joined output's samples.
+    private func samples(of url: URL) throws -> [Int16] {
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else {
+            throw LongFormAssemblyError.unreadablePublishedOutput
+        }
+        try file.read(into: buffer)
+        guard let channel = unsafe buffer.int16ChannelData?[0] else { throw LongFormAssemblyError.unreadablePublishedOutput }
+        return unsafe Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+    }
+
+    private func joinAlone(_ fixture: Fixture, _ url: URL, name: String) async throws -> (LongFormSegmentOutputFrameMap, [Int16]) {
+        let output = fixture.directory.appendingPathComponent("\(name)-joined.wav")
+        let evidence = try await BoundedLongFormAssembler.assemble(
+            segments: [LongFormAssemblySegmentSource(segmentID: name, audioURL: url, boundary: .endOfText)],
+            outputURL: output,
+            configuration: fixture.configuration
+        )
+        return (evidence.segments[0], try samples(of: output))
+    }
+
+    /// A near-full-scale burst in a take's first 2 ms (the decoder's first
+    /// frames) is cut, and the content fades in over 5 ms from the cut.
+    @concurrent func testADecoderBurstAtTheTakeStartIsCutBeforeTheJoin() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let burst = fixture.click(frames: 48, amplitude: 20_000)
+        let url = try fixture.makeAudioFile(
+            name: "burst", samples: burst + fixture.silence(milliseconds: 20) + fixture.speechLikeTone(frames: 2_400)
+        )
+
+        let (map, joined) = try await joinAlone(fixture, url, name: "burst")
+
+        XCTAssertEqual(map.onsetDeclickFrames, 48, "the two milliseconds of the burst")
+        XCTAssertEqual(map.trimmedLeadingFrames, 48)
+        XCTAssertEqual(map.verifiedNonSpeechFadeInFrames, 120, "5 ms after the cut")
+        XCTAssertEqual(joined.count, 480 + 2_400)
+        XCTAssertEqual(joined.prefix(480).map { abs(Int($0)) }.max(), 0, "the silence before the tone is intact")
+        XCTAssertGreaterThan(joined.suffix(2_400).map { abs(Int($0)) }.max() ?? 0, 5_000, "the tone follows whole")
+    }
+
+    /// A 3 ms spike 23 ms in, before speech, is cut with everything before it.
+    @concurrent func testASpikeBeforeSpeechIsCutBeforeTheJoin() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let url = try fixture.makeAudioFile(
+            name: "spike",
+            samples: fixture.silence(milliseconds: 23) + fixture.click(frames: 72, amplitude: 9_000)
+                + fixture.silence(milliseconds: 54) + fixture.speechLikeTone(frames: 2_400)
+        )
+
+        let (map, joined) = try await joinAlone(fixture, url, name: "spike")
+
+        // The leading silence alone would be trimmed to the spike; the cut
+        // moves the content past it.
+        XCTAssertEqual(map.trimmedLeadingFrames, 26 * 24)
+        XCTAssertEqual(map.onsetDeclickFrames, 3 * 24)
+        XCTAssertEqual(joined.prefix(54 * 24).map { abs(Int($0)) }.max(), 0)
+        XCTAssertEqual(joined.count, 54 * 24 + 2_400)
+    }
+
+    /// Speech from the first frame has no sharp step and joins untouched; a
+    /// short take that is only a transient is kept whole, not cut to nothing.
+    @concurrent func testSpeechAndAShortTakeAreNotMistakenForAClick() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let speech = try fixture.makeAudioFile(name: "speech", samples: fixture.speechLikeTone(frames: 4_800))
+        let (speechMap, joinedSpeech) = try await joinAlone(fixture, speech, name: "speech")
+        XCTAssertNil(speechMap.onsetDeclickFrames)
+        XCTAssertLessThanOrEqual(speechMap.trimmedLeadingFrames, 1, "the sine's zero crossing at most")
+        XCTAssertEqual(speechMap.verifiedNonSpeechFadeInFrames, 0, "no fade over speech")
+        XCTAssertGreaterThanOrEqual(joinedSpeech.count, 4_798)
+
+        let short = try fixture.makeAudioFile(
+            name: "short", samples: fixture.silence(milliseconds: 4) + fixture.click(frames: 400, amplitude: 3_000)
+                + fixture.silence(milliseconds: 100)
+        )
+        let (shortMap, _) = try await joinAlone(fixture, short, name: "short")
+        XCTAssertNil(shortMap.onsetDeclickFrames, "nothing audible follows, so it is the content")
+        XCTAssertEqual(shortMap.contentOutputRange.count, 400)
+    }
+
+    /// A sharp step past the first 50 ms is speech to the join.
+    @concurrent func testAStepAfterTheOnsetWindowIsLeftAlone() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let url = try fixture.makeAudioFile(
+            name: "late",
+            samples: fixture.silence(milliseconds: 60) + fixture.click(frames: 72, amplitude: 9_000)
+                + fixture.silence(milliseconds: 30) + fixture.speechLikeTone(frames: 2_400)
+        )
+        let (map, _) = try await joinAlone(fixture, url, name: "late")
+        XCTAssertNil(map.onsetDeclickFrames)
+        XCTAssertEqual(map.trimmedLeadingFrames, 60 * 24)
+    }
+
+    func testTheOnsetRuleReadsTheProfileItIsGiven() {
+        // A burst in ms 0-2 up to 31,000 ahead of speech at 10,000 from ms 3:
+        // the cut takes the burst and the one quieter millisecond after it.
+        var peaks = [Int](repeating: 10_000, count: 60)
+        var steps = [Int](repeating: 600, count: 60)
+        peaks[0] = 20_000; peaks[1] = 31_000; peaks[2] = 11_000
+        steps[0] = 14_000; steps[1] = 14_500; steps[2] = 8_500
+        XCTAssertEqual(
+            BoundedLongFormAssembler.onsetDeclickCut(peaks: peaks, steps: steps, framesPerMillisecond: 24, lastAudibleExclusive: 100_000),
+            4 * 24
+        )
+        // A spike at ms 22 that decays over four milliseconds before quiet:
+        // the cut ends where its tail does.
+        var spikePeaks = [Int](repeating: 300, count: 60)
+        var spikeSteps = [Int](repeating: 60, count: 60)
+        spikePeaks[22] = 6_349; spikePeaks[23] = 5_953; spikePeaks[24] = 3_684; spikePeaks[25] = 1_720; spikePeaks[26] = 1_677
+        spikeSteps[22] = 2_237; spikeSteps[23] = 1_831; spikeSteps[24] = 1_665
+        XCTAssertEqual(
+            BoundedLongFormAssembler.onsetDeclickCut(
+                peaks: spikePeaks, steps: spikeSteps, framesPerMillisecond: 24, lastAudibleExclusive: 100_000
+            ),
+            27 * 24
+        )
+        // The same burst with nothing audible past any millisecond's lookahead is kept.
+        XCTAssertNil(
+            BoundedLongFormAssembler.onsetDeclickCut(peaks: peaks, steps: steps, framesPerMillisecond: 24, lastAudibleExclusive: 10 * 24)
+        )
+        // A level that only drops to 70 percent is speech.
+        peaks[3...12] = ArraySlice(repeating: 22_000, count: 10)
+        XCTAssertNil(
+            BoundedLongFormAssembler.onsetDeclickCut(peaks: peaks, steps: steps, framesPerMillisecond: 24, lastAudibleExclusive: 100_000)
+        )
+    }
 }
 
 private final class Fixture {
@@ -448,18 +584,38 @@ private final class Fixture {
         edgeSilence: Int,
         amplitude: Int16 = 3_000
     ) throws -> URL {
-        let url = directory.appendingPathComponent("\(name).wav")
         let tone = (0..<audibleFrames).map { frame -> Int16 in
             frame.isMultiple(of: 2) ? amplitude : -amplitude
         }
-        try AtomicPCM16WAVWriter.write(
-            pcmSamples: [Int16](repeating: 0, count: edgeSilence)
+        return try makeAudioFile(
+            name: name,
+            samples: [Int16](repeating: 0, count: edgeSilence)
                 + tone
-                + [Int16](repeating: 0, count: edgeSilence),
-            sampleRate: configuration.sampleRate,
-            outputURL: url
+                + [Int16](repeating: 0, count: edgeSilence)
         )
+    }
+
+    func makeAudioFile(name: String, samples: [Int16]) throws -> URL {
+        let url = directory.appendingPathComponent("\(name).wav")
+        try AtomicPCM16WAVWriter.write(pcmSamples: samples, sampleRate: configuration.sampleRate, outputURL: url)
         return url
+    }
+
+    /// A 250 Hz tone at `amplitude`: its largest sample-to-sample step is
+    /// about 0.065 of the amplitude, speech-like, never a sharp step.
+    func speechLikeTone(frames: Int, amplitude: Double = 8_000) -> [Int16] {
+        (0..<frames).map { frame in
+            Int16((sin(Double(frame) * 2 * .pi * 250 / Double(configuration.sampleRate)) * amplitude).rounded())
+        }
+    }
+
+    /// A decoder onset click: `frames` alternating samples at `amplitude`.
+    func click(frames: Int, amplitude: Int16) -> [Int16] {
+        (0..<frames).map { $0.isMultiple(of: 2) ? amplitude : -amplitude }
+    }
+
+    func silence(milliseconds: Int) -> [Int16] {
+        [Int16](repeating: 0, count: milliseconds * configuration.sampleRate / 1_000)
     }
 
     func visibleFiles(named prefix: String) throws -> [String] {

@@ -154,20 +154,7 @@ struct MacStudioPlayerCard: View {
                 }
             }
         } label: {
-            Image(systemName: ownsAudio && audioPlayer.isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: MacControl.field.glyph, weight: .semibold))
-                .foregroundStyle(MacTheme.Text.onAccent)
-                .macControlSquare(.field)
-                .background {
-                    Circle().fill(
-                        LinearGradient(
-                            colors: [tint, tint.mix(with: .black, by: 0.20, in: .perceptual)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                }
-                .overlay { Circle().stroke(Color.white.opacity(0.18), lineWidth: VocelloTheme.Stroke.hairline) }
+            transportCircle(symbol: ownsAudio && audioPlayer.isPlaying ? "pause.fill" : "play.fill")
         }
         .buttonStyle(.plain)
         .disabled(phase.isLive && !audioPlayer.hasAudio)
@@ -177,8 +164,45 @@ struct MacStudioPlayerCard: View {
         )
     }
 
+    /// Resetting playback to the exact start is hard to do on the scrubber with
+    /// a mouse, so this button does it in one click. It only acts on the take this
+    /// card owns; a stale card never rewinds another playing take.
+    private var restartButton: some View {
+        Button {
+            audioPlayer.seek(to: 0)
+        } label: {
+            transportCircle(symbol: "backward.end.fill", scale: 0.8)
+        }
+        .buttonStyle(.plain)
+        .disabled(!(ownsAudio && audioPlayer.canSeek))
+        .accessibilityLabel(MacInterfaceText.playerRestart)
+        .accessibilityIdentifier(
+            phase.isLive ? "studio_livePreview_restart" : "studio_inlinePlayer_restart"
+        )
+    }
+
+    /// The tinted transport circle shared by play/pause and restart; `scale`
+    /// shrinks the control and its glyph together so the two read as one family.
+    private func transportCircle(symbol: String, scale: CGFloat = 1) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: MacControl.field.glyph * scale, weight: .semibold))
+            .foregroundStyle(MacTheme.Text.onAccent)
+            .frame(width: MacControl.field.height * scale, height: MacControl.field.height * scale)
+            .background {
+                Circle().fill(
+                    LinearGradient(
+                        colors: [tint, tint.mix(with: .black, by: 0.20, in: .perceptual)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            }
+            .overlay { Circle().stroke(Color.white.opacity(0.18), lineWidth: VocelloTheme.Stroke.hairline) }
+    }
+
     private var controlsRow: some View {
         HStack(spacing: MacTheme.Spacing.snug) {
+            restartButton
             playPauseButton
 
             VStack(alignment: .leading, spacing: MacTheme.Spacing.xs) {

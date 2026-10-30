@@ -1130,6 +1130,10 @@ enum MacInterfaceText {
         localization.string(localized: "vocello.mac.player.play", defaultValue: "Play",
                comment: "macOS interface: VoiceOver label of the player's play/pause button while audio is paused or stopped. Presentation only.")
     }
+    static var playerRestart: String {
+        localization.string(localized: "vocello.mac.player.restart", defaultValue: "Back to start",
+               comment: "macOS interface: VoiceOver label of the Studio player's button that moves playback back to the beginning of the take. Presentation only.")
+    }
     static var playerLive: String {
         localization.string(localized: "vocello.mac.player.live", defaultValue: "Live",
                comment: "macOS interface: sidebar player badge while streaming audio plays. Presentation only.")

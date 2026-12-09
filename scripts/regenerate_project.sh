@@ -6,6 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+PATH=$PATH:$HOME/.qwenvoice-pinned-tools/bin
 
 # Regeneration alone by default; --verify also runs the contract gate afterwards.
 # --fast is accepted as the historical spelling of the default.

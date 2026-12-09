@@ -960,6 +960,24 @@ enum MacInterfaceText {
         localization.string(localized: "vocello.mac.menu.searchHistory", defaultValue: "Search History",
                comment: "macOS interface: Navigate menu command (Command-F) that opens History and focuses its search field. Presentation only.")
     }
+    static var pronunciationsTitle: String {
+        localization.string(localized: "vocello.mac.pronunciations.title", defaultValue: "Pronunciations",
+               comment: "macOS interface: sidebar destination, Navigate menu command and screen title for the custom pronunciations editor. Presentation only.")
+    }
+    static var pronunciationsDetail: String {
+        localization.string(localized: "vocello.mac.pronunciations.detail",
+               defaultValue: "Teach Vocello how to say words the voice gets wrong. Each correction replaces matching text just before audio is generated or regenerated; your script and History keep what you wrote.",
+               comment: "macOS interface: explanation above the custom pronunciations editor. Presentation only.")
+    }
+    static var pronunciationsFormatHint: String {
+        localization.string(localized: "vocello.mac.pronunciations.formatHint",
+               defaultValue: "One per line: a word or phrase, and how to pronounce it, separated by -> or →. Matching ignores capitalization and replaces whole words only.",
+               comment: "macOS interface: format hint under the custom pronunciations editor. Keep the two separators -> and → exactly as written. Presentation only.")
+    }
+    static var pronunciationsPlaceholder: String {
+        localization.string(localized: "vocello.mac.pronunciations.placeholder", defaultValue: "Dachary -> dakahri",
+               comment: "macOS interface: example line shown in the empty custom pronunciations editor: a name, the separator ->, then a phonetic respelling. Keep the separator; the example may stay as is. Presentation only.")
+    }
     static var menuSavedVoices: String {
         localization.string(localized: "vocello.mac.menu.savedVoices", defaultValue: "Saved Voices",
                comment: "macOS interface: Navigate menu command that opens Saved Voices. Presentation only.")

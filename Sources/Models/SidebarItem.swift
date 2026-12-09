@@ -12,6 +12,8 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     /// The Models tab merged with the Cmd+, Preferences window into one
     /// Settings surface (May 2026); the case name stays for code clarity.
     case settings = "Settings"
+    /// Custom pronunciations applied to a script on its way to the engine.
+    case pronunciations = "Pronunciations"
 
     var id: String { rawValue }
 
@@ -24,6 +26,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .history: MacInterfaceText.menuHistory
         case .voices: MacInterfaceText.menuSavedVoices
         case .settings: MacInterfaceText.settingsTitle
+        case .pronunciations: MacInterfaceText.pronunciationsTitle
         }
     }
 
@@ -41,7 +44,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .customVoice: .custom
         case .voiceDesign: .design
         case .voiceCloning: .clone
-        case .history, .voices, .settings: nil
+        case .history, .voices, .settings, .pronunciations: nil
         }
     }
 
@@ -52,7 +55,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .customVoice: "customVoice"
         case .voiceDesign: "voiceDesign"
         case .voiceCloning: "voiceCloning"
-        case .history, .voices, .settings: nil
+        case .history, .voices, .settings, .pronunciations: nil
         }
     }
 
@@ -67,6 +70,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .history: "clock.arrow.circlepath"
         case .voices: "person.2.fill"
         case .settings: "gearshape"
+        case .pronunciations: "character.book.closed"
         }
     }
 

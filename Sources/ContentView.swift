@@ -341,6 +341,8 @@ struct ContentView: View {
             )
         case .settings:
             SettingsScreenHost()
+        case .pronunciations:
+            MacPronunciationsScreen()
         }
     }
 

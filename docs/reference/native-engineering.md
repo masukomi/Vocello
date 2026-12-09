@@ -84,8 +84,11 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
 - **The engine runs in-process on the shared store.** `MacEngineBootstrap` builds `MLXTTSEngine` through
   `NativeRuntimeFactory` (bundled contract → macOS-expanded registry, floor-tier prewarm policy) and wraps
   it in the iOS `TTSEngineStore` (compiled by path from `Sources/iOS`, behavior frozen except the
-  shared consent admission, the PA-31 snapshot bridge and its typed admission refusals, A9-01, and
-  F-01's discard of a closed review surface's candidate). No XPC service or wire protocol; a separate
+  shared consent admission, the PA-31 snapshot bridge and its typed admission refusals, A9-01,
+  F-01's discard of a closed review surface's candidate, and the `spokenTextRewriter` hook, nil
+  on iOS, through which the Mac app applies the Pronunciations destination's corrections
+  (`PronunciationCorrections`) to the text the engine speaks while callers, History and stored
+  transcripts keep the original). No XPC service or wire protocol; a separate
   engine process must not be reintroduced. Views inject the store as `@EnvironmentObject`; the root
   shell subscribes to `snapshotChanges` with `onReceive` and never reads the store in `body`
   (W1-D/W2-A).
@@ -105,7 +108,7 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   target.
 - **iOS is the UI reference.** The approved reset (`docs/reference/macos-ios-ui-reset-2026-09.md`)
   converted every Mac screen to the shared composition on September 19 and 20. Four sidebar
-  destinations adapt the phone's tabs; Studio modes use the shared capsule selector.
+  destinations adapt the phone's tabs, and Pronunciations is a fifth, Mac-only one; Studio modes use the shared capsule selector.
   `VocelloStudioLayout` owns composer/setup/dock ordering on both platforms. Preserve the flexible
   borderless script and shared tinted pills; platform wrappers own editors, safe areas, keyboard
   commands and file actions. Do not reimpose superseded Mac pixel prescriptions. All three Studio

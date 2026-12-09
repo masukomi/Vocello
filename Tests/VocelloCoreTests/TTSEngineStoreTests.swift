@@ -499,6 +499,30 @@ final class TTSEngineStoreTests: XCTestCase {
 
     // MARK: - Memory admission, trim and proactive warm
 
+    func testSpokenTextRewriterChangesOnlyTheTextTheEngineSpeaks() async throws {
+        let engine = try makeEngine()
+        let store = makeStore(engine: engine, dial: MemoryHeadroomDial(megabytes: MemoryHeadroomDial.healthy))
+        let original = request()
+
+        _ = try await store.generate(original)
+        XCTAssertEqual(engine.generateRequests.last?.text, original.text, "No rewriter leaves the text as submitted")
+
+        let corrections = PronunciationCorrections(parsing: "fixture -> fikschur")
+        store.spokenTextRewriter = { corrections.apply(to: $0) }
+        _ = try await store.generate(original)
+        let spoken = try XCTUnwrap(engine.generateRequests.last)
+        XCTAssertEqual(spoken.text, "Engine store fikschur.")
+        XCTAssertEqual(spoken.outputPath, original.outputPath)
+        XCTAssertEqual(spoken.modelID, original.modelID)
+        XCTAssertEqual(spoken.payload, original.payload)
+        XCTAssertNotNil(spoken.generationID)
+
+        // A rewrite that leaves nothing to say is ignored.
+        store.spokenTextRewriter = { _ in "  " }
+        _ = try await store.generate(original)
+        XCTAssertEqual(engine.generateRequests.last?.text, original.text)
+    }
+
     func testCriticalMemoryRefusesModelLoadAndGenerationBeforeTheEngine() async throws {
         let engine = try makeEngine()
         let dial = MemoryHeadroomDial(megabytes: MemoryHeadroomDial.critical)

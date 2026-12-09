@@ -44,7 +44,7 @@ enum MacEngineBootstrap {
         // PA-20: errors the engine surfaces (status strip, failed load or clone
         // preparation) read catalog copy in the interface language.
         runtime.engine.visibleErrorDescription = { MacInterfaceText.generationFailureMessage($0) }
-        return TTSEngineStore(
+        let store = TTSEngineStore(
             backend: AnyTTSEngineBackend(
                 engine: runtime.engine,
                 supportsSavedVoiceMutation: true,
@@ -62,6 +62,13 @@ enum MacEngineBootstrap {
             ),
             memoryBudgetPolicy: MacMemoryBudgetPolicy.policy(for: deviceClass)
         )
+        // The Pronunciations destination's corrections, read when each take
+        // is admitted so an edit applies to the next generation.
+        store.spokenTextRewriter = { text in
+            let saved = AppDefaults.store.string(forKey: MacAppSettingsKeys.pronunciations) ?? ""
+            return PronunciationCorrections(parsing: saved).apply(to: text)
+        }
+        return store
     }
 
     /// Identity of the model asset store's verification cache. Changing it

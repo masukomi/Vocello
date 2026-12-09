@@ -16,7 +16,7 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: destination) {
-            ForEach([SidebarItem.customVoice, .voices, .history, .settings]) { item in
+            ForEach([SidebarItem.customVoice, .voices, .history, .pronunciations, .settings]) { item in
                 MacSidebarRow(item: item, selection: destination)
                     .tag(item as SidebarItem?)
                     .listRowInsets(

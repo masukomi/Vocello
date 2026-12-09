@@ -24,6 +24,8 @@ enum MacTheme {
     static let historyTint = Color(red: 0.749, green: 0.627, blue: 0.671)
     static let voicesTint = Color(red: 0.541, green: 0.690, blue: 0.784)
     static let settingsTint = Color(red: 0.631, green: 0.659, blue: 0.722)
+    /// Dusty sage for Pronunciations, which has no iOS tab to borrow from.
+    static let pronunciationsTint = Color(red: 0.604, green: 0.722, blue: 0.651)
 
     /// AppKit twins of the shared text tokens, for the `NSTextView` bridges.
     /// The composer used `.labelColor` and drifted a shade off every other
@@ -48,6 +50,7 @@ enum MacTheme {
         case .history: historyTint
         case .voices: voicesTint
         case .settings: settingsTint
+        case .pronunciations: pronunciationsTint
         }
     }
 

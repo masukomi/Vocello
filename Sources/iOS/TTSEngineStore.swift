@@ -65,6 +65,13 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
     /// frontend-state change, after the published properties are updated.
     let snapshotUpdates = PassthroughSubject<TTSEngineFrontendState, Never>()
 
+    /// Rewrites a request's text on its way to the engine, for every take the
+    /// store admits: single takes, line batches, long-form segments and their
+    /// regenerations. The Mac app installs the listener's custom
+    /// pronunciations here (`MacEngineBootstrap`); callers, History and
+    /// stored transcripts keep the text they submitted. Nil leaves it as is.
+    var spokenTextRewriter: (@MainActor (String) -> String)?
+
     let modelRegistry: any ModelRegistry
     let supportsSavedVoiceMutation: Bool
     let supportsModelManagementMutation: Bool
@@ -409,6 +416,16 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         )
     }
 
+    /// The request the engine speaks: the caller's, with the host's spoken
+    /// text rewrite applied. A rewrite that leaves nothing to say is ignored.
+    private func spokenRequest(for request: GenerationRequest) -> GenerationRequest {
+        guard let spokenTextRewriter else { return request }
+        let spoken = spokenTextRewriter(request.text)
+        guard spoken != request.text,
+              !spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return request }
+        return request.withText(spoken)
+    }
+
     func generate(_ request: GenerationRequest) async throws -> GenerationResult {
         if case .unsupported(let reason) = supportDecision(for: request) {
             throw MLXTTSEngineError.unsupportedRequest(reason)
@@ -454,9 +471,11 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
             try await unloadModel()
         }
 
-        let request = request.generationID == nil
-            ? request.withGenerationID(UUID())
-            : request
+        let request = spokenRequest(
+            for: request.generationID == nil
+                ? request.withGenerationID(UUID())
+                : request
+        )
         let chunkForwardingTask = chunkForwardingTask(for: request)
         let result: GenerationResult
         do {

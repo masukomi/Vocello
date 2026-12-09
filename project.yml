@@ -6,6 +6,12 @@ options:
     iOS: "26.0"
   xcodeVersion: "26.0"
   generateEmptyDirectories: true
+  # Files a target lists one by one (the Sources/iOS and Sources/iOSSupport
+  # files the Mac targets compile by path) get their folder's group nested
+  # under its real parents. Without this XcodeGen hangs that group on the
+  # project root as well as under the folder another target lists whole, and
+  # Xcode 27.2 refuses to open a project whose group has two parents.
+  createIntermediateGroups: true
 
 # Single shippable config. There is no separate Debug config / DEBUG symbol —
 # behavior-changing diagnostics require both the repository-owned

@@ -137,6 +137,11 @@ struct QwenVoiceApp: App {
                     }
                     .keyboardShortcut("6", modifiers: .command)
 
+                    Button(MacInterfaceText.pronunciationsTitle) {
+                        appCommandRouter.navigate(to: .pronunciations)
+                    }
+                    .keyboardShortcut("7", modifiers: .command)
+
                     Divider()
 
                     Button(MacInterfaceText.menuSearchHistory) {

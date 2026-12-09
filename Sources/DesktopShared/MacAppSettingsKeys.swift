@@ -11,6 +11,10 @@ enum MacAppSettingsKeys {
     static let outputDirectory = "outputDirectory"
     /// The sampling variation (`Qwen3SamplingVariation` raw value; default expressive).
     static let generationVariation = "generationVariation"
+    /// The custom pronunciations, one `word -> replacement` rule per line
+    /// (`PronunciationCorrections`); empty for none. Only the app applies
+    /// them (`MacEngineBootstrap`); the `vocello` CLI speaks a script as given.
+    static let pronunciations = "pronunciations"
     /// "Prefer lower-memory models" (the legacy key name is kept for existing preferences).
     static let preferSpeedEverywhere = "QwenVoice.PreferSpeedEverywhere"
     /// A mode's explicit model package choice (`speed`, `quality`); absent means automatic.

@@ -74826,6 +74826,270 @@
           }
         }
       }
+    },
+    "vocello.mac.pronunciations.title": {
+      "comment": "macOS interface: sidebar destination, Navigate menu command and screen title for the custom pronunciations editor. Presentation only.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronunciations"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prononciations"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronunciaciones"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aussprache"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronunce"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronúncias"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发音"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "発音"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "발음"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Произношение"
+          }
+        }
+      }
+    },
+    "vocello.mac.pronunciations.detail": {
+      "comment": "macOS interface: explanation above the custom pronunciations editor. Presentation only.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teach Vocello how to say words the voice gets wrong. Each correction replaces matching text just before audio is generated or regenerated; your script and History keep what you wrote."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apprenez à Vocello à dire les mots que la voix prononce mal. Chaque correction remplace le texte correspondant juste avant la génération ou la régénération de l’audio ; votre script et l’historique conservent ce que vous avez écrit."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enseña a Vocello a decir las palabras que la voz pronuncia mal. Cada corrección sustituye el texto coincidente justo antes de generar o regenerar el audio; tu guion y el historial conservan lo que escribiste."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bring Vocello bei, Wörter richtig zu sprechen, die die Stimme falsch ausspricht. Jede Korrektur ersetzt den passenden Text unmittelbar vor dem Erzeugen oder erneuten Erzeugen des Audios; dein Skript und der Verlauf behalten, was du geschrieben hast."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insegna a Vocello come pronunciare le parole che la voce sbaglia. Ogni correzione sostituisce il testo corrispondente subito prima che l’audio venga generato o rigenerato; il copione e la cronologia conservano ciò che hai scritto."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ensine ao Vocello como dizer as palavras que a voz pronuncia errado. Cada correção substitui o texto correspondente logo antes de o áudio ser gerado ou regenerado; seu roteiro e o histórico mantêm o que você escreveu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "教 Vocello 正确读出语音读错的词。每条更正会在生成或重新生成音频之前替换匹配的文本；你的文稿和历史记录仍保留你输入的内容。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声が読み間違える言葉の読み方を Vocello に教えます。各修正は、音声を生成または再生成する直前に一致するテキストを置き換えます。スクリプトと履歴には入力した内容がそのまま残ります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음성이 잘못 읽는 단어를 어떻게 말할지 Vocello에 알려 주세요. 각 교정은 오디오를 생성하거나 다시 생성하기 직전에 일치하는 텍스트를 바꿉니다. 스크립트와 기록에는 입력한 내용이 그대로 남습니다."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Научите Vocello произносить слова, в которых голос ошибается. Каждое исправление заменяет совпадающий текст непосредственно перед созданием или повторным созданием аудио; в сценарии и истории остаётся то, что вы написали."
+          }
+        }
+      }
+    },
+    "vocello.mac.pronunciations.formatHint": {
+      "comment": "macOS interface: format hint under the custom pronunciations editor. Keep the two separators -> and → exactly as written. Presentation only.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One per line: a word or phrase, and how to pronounce it, separated by -> or →. Matching ignores capitalization and replaces whole words only."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une par ligne : un mot ou une expression, puis sa prononciation, séparés par -> ou →. La correspondance ignore la casse et ne remplace que des mots entiers."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una por línea: una palabra o frase y cómo pronunciarla, separadas por -> o →. La coincidencia ignora mayúsculas y minúsculas y solo sustituye palabras completas."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine pro Zeile: ein Wort oder eine Wendung und die Aussprache, getrennt durch -> oder →. Groß- und Kleinschreibung wird ignoriert, und es werden nur ganze Wörter ersetzt."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una per riga: una parola o un’espressione e come pronunciarla, separate da -> o →. La corrispondenza ignora maiuscole e minuscole e sostituisce solo parole intere."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma por linha: uma palavra ou expressão e como pronunciá-la, separadas por -> ou →. A correspondência ignora maiúsculas e minúsculas e substitui apenas palavras inteiras."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行一条：一个词或短语，以及它的读法，用 -> 或 → 分隔。匹配时不区分大小写，且只替换完整的词。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 行に 1 件：単語またはフレーズと、その読み方を -> または → で区切って入力します。大文字と小文字は区別されず、単語全体だけが置き換えられます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "한 줄에 하나씩: 단어나 구절과 그 발음을 -> 또는 →로 구분해 입력하세요. 대소문자를 구분하지 않으며 전체 단어만 바꿉니다."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По одному в строке: слово или фраза и то, как их произносить, через -> или →. Регистр не учитывается, заменяются только целые слова."
+          }
+        }
+      }
+    },
+    "vocello.mac.pronunciations.placeholder": {
+      "comment": "macOS interface: example line shown in the empty custom pronunciations editor: a name, the separator ->, then a phonetic respelling. Keep the separator; the example may stay as is. Presentation only.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dachary -> dakahri"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dachary -> dakahri"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dachary -> dakahri"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dachary -> dakahri"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dachary -> dakahri"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dachary -> dakahri"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dachary -> dakahri"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dachary -> dakahri"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dachary -> dakahri"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dachary -> dakahri"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
